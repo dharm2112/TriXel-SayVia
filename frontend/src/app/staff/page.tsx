@@ -395,8 +395,20 @@ export default function StaffPage() {
                       <li key={permission}>{permission.replaceAll(":", " · ")}</li>
                     ))}
                   </ul>
+                  {dashboard.permissions.includes("patients:read") ||
+                  dashboard.permissions.includes("appointments:read") ? (
+                    <nav className="workflow-nav" aria-label="Available staff workflows">
+                      {dashboard.permissions.includes("patients:read") ? (
+                        <Link href="/staff/patients">Patient records</Link>
+                      ) : null}
+                      {dashboard.permissions.includes("appointments:read") ? (
+                        <Link href="/staff/appointments">Appointments</Link>
+                      ) : null}
+                    </nav>
+                  ) : null}
                   <p className="demo-notice">
-                    This staff portal is a foundation. Patient, clinical, laboratory, pharmacy, and emergency workflows are not implemented yet.
+                    Patient registration and appointment workflows use fictional demo data.
+                    Clinical, laboratory, pharmacy, and emergency workflows are not implemented.
                   </p>
                 </section>
 

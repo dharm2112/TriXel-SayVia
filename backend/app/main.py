@@ -2,7 +2,16 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api.routes import auth, directory, health, hospital, navigation, staff
+from app.api.routes import (
+    appointments,
+    auth,
+    directory,
+    health,
+    hospital,
+    navigation,
+    patients,
+    staff,
+)
 from app.config import get_settings
 
 settings = get_settings()
@@ -34,3 +43,5 @@ app.include_router(directory.router, prefix="/api/v1")
 app.include_router(navigation.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(staff.router, prefix="/api/v1")
+app.include_router(patients.router, prefix="/api/v1")
+app.include_router(appointments.router, prefix="/api/v1")

@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import os
-from collections.abc import Iterator
-from uuid import UUID
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -16,9 +18,10 @@ os.environ["AUTH_MODE"] = "development"
 os.environ["SESSION_SECRET"] = "voicecare-test-session-secret-not-for-production"
 os.environ["SESSION_COOKIE_SECURE"] = "false"
 
+from app.auth.sessions import CSRF_COOKIE_NAME, DEVELOPMENT_ISSUER, SESSION_COOKIE_NAME
 from app.db import get_db
 from app.main import app
-from app.models import Base, Hospital
+from app.models import Base, Hospital, HospitalMembership, StaffSession, StaffUser
 
 TEST_HOSPITAL_ID = UUID(os.environ["HOSPITAL_ID"])
 test_engine = create_engine(
@@ -141,3 +144,48 @@ def seeded_hospital() -> Hospital:
         session.commit()
         session.refresh(hospital)
         return hospital
+
+
+@pytest.fixture
+def create_staff_context(
+    db_session: Session,
+    seeded_hospital: Hospital,
+) -> Callable[[str], tuple[dict[str, str], dict[str, str]]]:
+    def create(role: str) -> tuple[dict[str, str], dict[str, str]]:
+        user = StaffUser(
+            oidc_issuer=DEVELOPMENT_ISSUER,
+            oidc_subject=f"{role}-{uuid4()}",
+            email=f"{uuid4()}@example.invalid",
+            display_name=f"Fictional {role.replace('_', ' ').title()}",
+        )
+        db_session.add(user)
+        db_session.flush()
+        db_session.add(
+            HospitalMembership(
+                hospital_id=seeded_hospital.hospital_id,
+                user_id=user.user_id,
+                role=role,
+            )
+        )
+        session_token = f"test-session-{uuid4()}"
+        csrf_token = f"test-csrf-{uuid4()}"
+        db_session.add(
+            StaffSession(
+                user_id=user.user_id,
+                token_hash=hashlib.sha256(session_token.encode("utf-8")).hexdigest(),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        db_session.commit()
+        return (
+            {
+                SESSION_COOKIE_NAME: session_token,
+                CSRF_COOKIE_NAME: csrf_token,
+            },
+            {
+                "X-Hospital-ID": str(seeded_hospital.hospital_id),
+                "X-CSRF-Token": csrf_token,
+            },
+        )
+
+    return create

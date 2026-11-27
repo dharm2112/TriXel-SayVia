@@ -6,6 +6,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -16,17 +17,29 @@ from app.models import AuditEvent
 from app.seed import seed_demo_data
 
 
+def _is_safe_postgres_test_database(database_url: str) -> bool:
+    try:
+        parsed_url = make_url(database_url)
+    except ArgumentError:
+        return False
+
+    return (
+        parsed_url.get_backend_name() == "postgresql"
+        and parsed_url.database == "voicecare_test"
+        and parsed_url.host in {"localhost", "127.0.0.1", "::1"}
+    )
+
+
 @pytest.fixture
 def postgres_client(monkeypatch: pytest.MonkeyPatch, client) -> Iterator[tuple[object, object]]:
     database_url = os.getenv("POSTGRES_TEST_DATABASE_URL")
     if not database_url:
         pytest.skip("Set POSTGRES_TEST_DATABASE_URL to run PostgreSQL integration tests.")
-
-    parsed_url = make_url(database_url)
-    if parsed_url.get_backend_name() != "postgresql":
-        pytest.fail("POSTGRES_TEST_DATABASE_URL must use PostgreSQL.")
-    if not parsed_url.database or not parsed_url.database.endswith("_test"):
-        pytest.fail("PostgreSQL integration tests require a database name ending in '_test'.")
+    if not _is_safe_postgres_test_database(database_url):
+        pytest.fail(
+            "POSTGRES_TEST_DATABASE_URL must target the local PostgreSQL database "
+            "'voicecare_test'."
+        )
 
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("APP_ENV", "development")
@@ -86,3 +99,20 @@ def test_postgres_migrations_seed_directory_and_staff_access(postgres_client) ->
     with session_factory() as session:
         actions = session.scalars(select(AuditEvent.action)).all()
     assert "login.succeeded" in actions
+
+
+@pytest.mark.parametrize(
+    ("database_url", "expected"),
+    [
+        ("postgresql+psycopg://localhost:5432/voicecare_test", True),
+        ("postgresql+psycopg://localhost:5432/voicecare", False),
+        ("postgresql+psycopg://db.example.test:5432/voicecare_test", False),
+        ("sqlite+pysqlite:///voicecare_test", False),
+        ("not-a-database-url", False),
+    ],
+)
+def test_postgres_integration_requires_local_disposable_database(
+    database_url: str,
+    expected: bool,
+) -> None:
+    assert _is_safe_postgres_test_database(database_url) is expected

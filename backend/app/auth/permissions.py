@@ -12,10 +12,31 @@ class StaffRole(StrEnum):
 
 ROLE_PERMISSIONS: dict[StaffRole, frozenset[str]] = {
     StaffRole.HOSPITAL_ADMIN: frozenset(
-        {"staff:access", "staff:read", "staff:manage", "hospital:settings:manage"}
+        {
+            "staff:access",
+            "staff:read",
+            "staff:manage",
+            "hospital:settings:manage",
+            "patients:register",
+            "patients:read",
+            "patients:update",
+            "appointments:read",
+            "appointments:book",
+            "appointments:cancel",
+            "appointments:status:update",
+        }
     ),
     StaffRole.RECEPTIONIST: frozenset(
-        {"staff:access", "patients:register", "appointments:manage"}
+        {
+            "staff:access",
+            "patients:register",
+            "patients:read",
+            "patients:update",
+            "appointments:read",
+            "appointments:book",
+            "appointments:cancel",
+            "appointments:status:update",
+        }
     ),
     StaffRole.DOCTOR: frozenset(
         {

@@ -46,8 +46,9 @@ The drawing is logical rather than a deployment commitment. Choose whether voice
 | --- | --- | --- |
 | Identity and tenancy | Hospital membership, roles, authenticated actor context | Never trust a client-supplied tenant or role |
 | Hospital directory | Departments, doctors, operating hours, facilities | Only configured/verified facts are returned |
-| Scheduling | Doctor schedules and reservable slots | Database transaction is authoritative |
-| Appointments | Booking, cancellation, confirmation, idempotency | No AI-generated booking state |
+| Patient records | Hospital-scoped registration, identity matching, search, profile and contact updates | Staff-only access; UUIDs are prototype identifiers, not verified national identities |
+| Scheduling | Persisted doctor slots and availability | Database transaction is authoritative; seeded prototype slots are marked fictional |
+| Appointments | Booking, cancellation, status transitions | Database constraints and domain rules own booking state; no AI-generated booking state |
 | Queue | Check-in, walk-ins, operational status, estimates | Clinical prioritization is outside automated rules |
 | Knowledge | Approved documents, chunks, source/effective date, retrieval | Tenant and approval filters apply before context reaches a model |
 | Conversation orchestration | Locale, turns, intents, confirmation state, safe action selection | LLM returns typed suggestions; domain services authorize/execute |
@@ -81,6 +82,8 @@ The LLM is optional. Deterministic API flows for booking, queue updates, and eme
 
 - PostgreSQL is the authoritative store for hospital, schedule, appointment, queue, and approved knowledge metadata.
 - Every hospital-owned row carries a `hospital_id`; API queries derive hospital context from authenticated membership. Consider PostgreSQL row-level security as defense in depth and test pooled-connection context handling.
+- Patient, appointment, doctor, and slot relationships are validated with hospital-scoped queries and composite foreign keys. Patient and appointment endpoints require backend permission checks; frontend visibility is not an access boundary.
+- The current patient/appointment permissions are granted to hospital administrators and receptionists. Doctor memberships are not mapped to individual doctor records, so doctors are not granted hospital-wide patient access. PostgreSQL integration and concurrency verification remain pending in this environment.
 - `pgvector` is an optional extension within the same database, not a separate vector service for MVP. Retrieval always filters by tenant, approval state, language, and active dates before similarity ranking.
 - Uploaded files use private object storage with opaque identifiers and short-lived authorized links. Avoid sensitive file uploads in MVP.
 - Redis is expendable infrastructure for queueing/cache; never treat it as the sole record of a booking or token.

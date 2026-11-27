@@ -1,9 +1,39 @@
-from datetime import datetime
+import re
+from datetime import date, datetime
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.auth.permissions import StaffRole
+
+
+def normalize_patient_mobile_number(value: str) -> str:
+    normalized = re.sub(r"[\s().-]", "", value)
+    if not re.fullmatch(r"\+[1-9]\d{6,14}", normalized):
+        raise ValueError("Enter a mobile number in international format, such as +919876543210.")
+    return normalized
+
+
+class PatientGender(StrEnum):
+    FEMALE = "female"
+    MALE = "male"
+    NON_BINARY = "non_binary"
+    OTHER = "other"
+    PREFER_NOT_TO_SAY = "prefer_not_to_say"
+
+
+class PatientStatus(StrEnum):
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
+class AppointmentStatus(StrEnum):
+    SCHEDULED = "scheduled"
+    CONFIRMED = "confirmed"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+    NO_SHOW = "no_show"
 
 
 class HospitalInfoResponse(BaseModel):
@@ -136,3 +166,251 @@ class StaffUserStatusUpdate(BaseModel):
     is_active: bool
 
     model_config = ConfigDict(extra="forbid")
+
+
+class PatientRegistrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str = Field(min_length=1, max_length=160)
+    date_of_birth: date
+    gender: PatientGender
+    mobile_number: str = Field(min_length=8, max_length=24)
+    email: EmailStr | None = None
+    address: str | None = Field(default=None, max_length=500)
+    emergency_contact_name: str | None = Field(default=None, min_length=1, max_length=160)
+    emergency_contact_mobile: str | None = Field(default=None, min_length=8, max_length=24)
+
+    @field_validator("full_name")
+    @classmethod
+    def normalize_full_name(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("Full name cannot be blank.")
+        return normalized
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def reject_future_date_of_birth(cls, value: date) -> date:
+        if value > date.today():
+            raise ValueError("Date of birth cannot be in the future.")
+        return value
+
+    @field_validator("mobile_number", "emergency_contact_mobile")
+    @classmethod
+    def normalize_mobile_number(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_patient_mobile_number(value)
+
+    @field_validator("address", "emergency_contact_name")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = " ".join(value.split())
+        return normalized or None
+
+    @model_validator(mode="after")
+    def validate_emergency_contact_pair(self) -> "PatientRegistrationRequest":
+        if bool(self.emergency_contact_name) != bool(self.emergency_contact_mobile):
+            raise ValueError("Emergency contact name and mobile number must be provided together.")
+        return self
+
+
+class PatientUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str | None = Field(default=None, min_length=1, max_length=160)
+    date_of_birth: date | None = None
+    gender: PatientGender | None = None
+    mobile_number: str | None = Field(default=None, min_length=8, max_length=24)
+    email: EmailStr | None = None
+    address: str | None = Field(default=None, max_length=500)
+    emergency_contact_name: str | None = Field(default=None, min_length=1, max_length=160)
+    emergency_contact_mobile: str | None = Field(default=None, min_length=8, max_length=24)
+    status: PatientStatus | None = None
+
+    @field_validator("full_name")
+    @classmethod
+    def normalize_full_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("Full name cannot be blank.")
+        return normalized
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def reject_future_date_of_birth(cls, value: date | None) -> date | None:
+        if value is not None and value > date.today():
+            raise ValueError("Date of birth cannot be in the future.")
+        return value
+
+    @field_validator("mobile_number", "emergency_contact_mobile")
+    @classmethod
+    def normalize_mobile_number(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_patient_mobile_number(value)
+
+    @field_validator("address", "emergency_contact_name")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = " ".join(value.split())
+        return normalized or None
+
+    @model_validator(mode="after")
+    def validate_changes(self) -> "PatientUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("At least one patient field must be provided.")
+        required_fields = {"full_name", "date_of_birth", "gender", "mobile_number", "status"}
+        if any(
+            field in self.model_fields_set and getattr(self, field) is None
+            for field in required_fields
+        ):
+            raise ValueError("Required patient fields cannot be cleared.")
+        contact_fields = {"emergency_contact_name", "emergency_contact_mobile"}
+        if self.model_fields_set & contact_fields and not contact_fields.issubset(
+            self.model_fields_set
+        ):
+            raise ValueError("Emergency contact name and mobile number must be updated together.")
+        if bool(self.emergency_contact_name) != bool(self.emergency_contact_mobile):
+            if self.model_fields_set & contact_fields:
+                raise ValueError("Emergency contact name and mobile number must be provided together.")
+        return self
+
+
+class PatientSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_id: UUID | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    mobile_number: str | None = Field(default=None, min_length=8, max_length=24)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_search_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = " ".join(value.split())
+        if len(normalized) < 2:
+            raise ValueError("Name searches must contain at least two characters.")
+        return normalized
+
+    @field_validator("mobile_number")
+    @classmethod
+    def normalize_search_mobile(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_patient_mobile_number(value)
+
+    @model_validator(mode="after")
+    def require_search_filter(self) -> "PatientSearchRequest":
+        if self.patient_id is None and self.name is None and self.mobile_number is None:
+            raise ValueError("Provide a patient ID, name, or mobile number.")
+        return self
+
+
+class PatientSummaryResponse(BaseModel):
+    patient_id: UUID
+    full_name: str
+    date_of_birth: date
+    masked_mobile_number: str
+    status: PatientStatus
+    created_at: datetime
+
+
+class PatientAppointmentHistoryItem(BaseModel):
+    appointment_id: UUID
+    department_name: str
+    doctor_name: str
+    starts_at: datetime
+    ends_at: datetime
+    status: AppointmentStatus
+
+
+class PatientProfileResponse(BaseModel):
+    patient_id: UUID
+    full_name: str
+    date_of_birth: date
+    gender: PatientGender
+    mobile_number: str
+    email: EmailStr | None
+    address: str | None
+    emergency_contact_name: str | None
+    emergency_contact_mobile: str | None
+    status: PatientStatus
+    created_at: datetime
+    appointments: list[PatientAppointmentHistoryItem]
+
+
+class DepartmentOption(BaseModel):
+    department_id: UUID
+    name: str
+
+
+class DoctorOption(BaseModel):
+    doctor_id: UUID
+    department_id: UUID
+    department_name: str
+    display_name: str
+    specialty: str
+
+
+class AppointmentOptionsResponse(BaseModel):
+    departments: list[DepartmentOption]
+    doctors: list[DoctorOption]
+
+
+class AppointmentSlotResponse(BaseModel):
+    slot_id: UUID
+    doctor_id: UUID
+    doctor_name: str
+    department_id: UUID
+    department_name: str
+    starts_at: datetime
+    ends_at: datetime
+    is_demo_schedule: bool
+
+
+class AppointmentCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_id: UUID
+    department_id: UUID
+    doctor_id: UUID
+    slot_id: UUID
+
+
+class AppointmentStatusUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: AppointmentStatus
+
+    @field_validator("status")
+    @classmethod
+    def restrict_status_transition_targets(
+        cls,
+        value: AppointmentStatus,
+    ) -> AppointmentStatus:
+        if value not in {AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED, AppointmentStatus.NO_SHOW}:
+            raise ValueError("Use the cancel endpoint to cancel an appointment.")
+        return value
+
+
+class AppointmentResponse(BaseModel):
+    appointment_id: UUID
+    patient_id: UUID
+    patient_name: str
+    department_id: UUID
+    department_name: str
+    doctor_id: UUID
+    doctor_name: str
+    slot_id: UUID
+    starts_at: datetime
+    ends_at: datetime
+    status: AppointmentStatus
+    created_at: datetime

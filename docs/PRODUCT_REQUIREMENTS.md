@@ -54,11 +54,21 @@ The patient can activate a persistent emergency-help option. The prototype prese
 | FR-14 | Failure recovery | API/database/voice provider failure is surfaced, does not show success-shaped results, and leaves committed business state consistent. |
 | FR-15 | Offline booking sources | Online and staff-entered bookings use the same API and database. **Later:** import or integrate external hospital schedules after contract and reconciliation rules are agreed. |
 
+## Implemented staff-assisted patient and appointment slice
+
+- Staff with `patients:register` can register synthetic patient records. The API generates a UUID patient ID, validates identifying fields, and flags a possible duplicate using hospital-scoped normalized name, date of birth, and mobile number together. A phone number alone is not treated as a universal identity.
+- Staff with `patients:read` can search within their active hospital and receive masked mobile numbers in search results; full details and appointment history are available only on the protected profile endpoint. Staff with `patients:update` can update permitted demographic/contact fields. Reads and changes create audit events without placing patient field values in audit metadata.
+- Staff with appointment permissions can select a registered patient, department, doctor, date, and an available persisted slot. The API uses only configured schedule rows. Local seed slots are labelled as fictional demo schedules and are not real availability.
+- Booking checks patient, doctor, slot, department, active membership, permission, and hospital scope in the backend. A conditional slot update and database partial unique index allow at most one scheduled/confirmed appointment per slot. Cancellation retains appointment history and releases the slot.
+- Appointment lifecycle statuses are `scheduled`, `confirmed`, `cancelled`, `completed`, and `no_show`. Valid transitions are enforced by the API; cancellation has its own endpoint.
+- Available staff pages include patient registration/search/profile/history and appointment slot search, booking, list, detail, cancellation, and permitted status changes. These staff-assisted interfaces do not provide patient self-service.
+- The slice uses synthetic-only test fixtures. It has been exercised against SQLite; PostgreSQL integration and production-grade security have not been verified.
+
 ## Deferred functional requirements
 
-- **Later:** New-patient registration with verified identity and permanent patient identifier.
+- **Later:** Identity verification and duplicate reconciliation suitable for real patient registration; UUIDs here are internal prototype IDs, not nationally verified identities.
 - **Later:** Apply the selected 10-minute grace period to late online appointments; after it expires, offer another available slot and never reschedule without patient acceptance.
-- **Later:** Doctor consultation, clinical records, prescriptions, lab orders/reports, pharmacy, billing, payments, reminders, and patient portal.
+- **Later:** Doctor consultation, clinical records, prescriptions, lab orders/reports, pharmacy, billing, payments, reminders, and patient self-service portal.
 - **Later:** Multi-floor maps, QR-based origin selection, indoor positioning, and building/floor-plan integration.
 - **Later:** Ambulance fleet, GPS, live ETA, emergency resource status, and handover.
 - **Later:** HIS/EMR integration, ABDM interoperability, multiple hospitals, and tenant self-service.

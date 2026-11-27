@@ -18,6 +18,7 @@ This document is an engineering baseline, not a legal opinion, security certific
 ### MVP
 
 - Use fictional/sample patient and operational data only.
+- The staff-assisted prototype may collect only fictional patient registration/contact data and fictional appointment data. Do not enter real patient information.
 - Do not collect identity documents, payment data, medical history, diagnoses, or prescription/lab data.
 - Do not retain raw microphone audio by default. Keep transcripts out of application logs and audit metadata unless a separately approved, minimized, consented test process requires them.
 - Publish a concise notice before using microphone or sending content to an external speech/LLM provider.
@@ -38,6 +39,9 @@ This document is an engineering baseline, not a legal opinion, security certific
 - Treat the `X-Hospital-ID` request header as a selector, not authority: verify the account, hospital, membership, and permission on every protected staff request.
 - Store only the hash of a random opaque eight-hour session token. Use an HTTP-only `SameSite=Strict` cookie, secure cookies in production, CSRF double-submit verification for mutations, local logout revocation, and session revocation when a local account is deactivated.
 - Permit passwordless development login only when both `APP_ENV=development` and `AUTH_MODE=development` are explicit. Configuration rejects development authentication in production. This convenience flow is not production authentication.
+- Patient registration, search, profile, and update endpoints require `patients:register`, `patients:read`, or `patients:update` respectively. Appointment options/list/detail, booking, cancellation, and status changes require the corresponding `appointments:*` permission. Current patient/appointment permissions are granted to hospital administrators and receptionists only.
+- Doctor memberships are not granted hospital-wide patient access because staff accounts are not mapped to individual doctor records. Laboratory, pharmacy, and emergency roles cannot access patient or appointment endpoints in this stage. Backend authorization is authoritative; frontend navigation and hidden controls are only usability aids.
+- Patient and appointment queries include the authenticated hospital context. Composite foreign keys prevent appointments from combining a patient, doctor, or slot from different hospitals. A record outside the active hospital is returned as not found; selecting a hospital without active membership is forbidden.
 - A user may have memberships at several hospitals. Hospital-scoped role changes affect one membership; global account status can be changed only when the user has no other hospital memberships. Provider-side disablement and production SSO operations require a configured identity provider.
 - Staff accounts are provisioned by a hospital administrator against the configured issuer and subject; the actual OIDC provider has not yet been selected or exercised end-to-end.
 - Consider PostgreSQL row-level security as defense in depth; test background jobs and pooled connections to prevent tenant context leakage.
@@ -46,7 +50,7 @@ This document is an engineering baseline, not a legal opinion, security certific
 ## Transaction and application security
 
 - Validate and normalize all user/provider inputs. Use parameterized queries and ORM-safe patterns.
-- Enforce booking uniqueness, state transitions, and idempotency in database/domain logic.
+- Enforce booking uniqueness and state transitions in database/domain logic. The active-slot partial unique index prevents concurrent scheduled/confirmed appointments for one slot. Idempotency-key replay is not implemented; retries after a successful reservation receive an unavailable-slot conflict.
 - Use CSRF protection for cookie-authenticated mutations, secure headers, TLS, and restrictive CORS.
 - Rate limit public/kiosk endpoints and mitigate automated abuse without blocking emergency help.
 - Verify payment status only against trusted provider callbacks/API responses in a future payment module; callbacks require signature verification and replay protection.
@@ -67,6 +71,7 @@ This document is an engineering baseline, not a legal opinion, security certific
 ## Audit, logging, and incident readiness
 
 - Append audit events for successful/failed login, logout, staff creation, role and membership changes, account activation/deactivation, and authorization failures. Events contain safe identifiers/reason codes, not passwords, session/CSRF tokens, provider tokens, or medical data.
+- Patient/appointment audit events cover registration, likely-duplicate attempts, search/profile access, field updates, booking/conflict, cancellation, and status changes. Event details contain field names or status/reason codes only; they do not contain names, phone numbers, addresses, or medical details. Patient identifiers remain protected and should be treated as sensitive.
 - The prototype exposes no audit update/delete API, but its application database role is not yet isolated from table ownership. Production must restrict audit-table privileges, protect exports/retention, and monitor unusual access and cross-tenant denials.
 - Log request IDs, actor/tenant identifiers where safe, operation names, latency, and error codes; avoid raw transcripts, tokens, secrets, and unnecessary patient identifiers.
 - Define alert owners and an incident response process before deployment, including suspected data exposure, provider outage, corrupted queue, and failed backup restore.
@@ -78,7 +83,7 @@ Before any pilot with real users/data:
 
 1. Threat model and data-flow review accepted by security and hospital stakeholders.
 2. Tenant-isolation, role-matrix, session-expiration, and audit tests pass.
-3. Booking race, idempotency, retry, and recovery tests pass.
+3. Booking race, slot uniqueness, transaction recovery, and retry behavior tests pass against PostgreSQL. The current SQLite suite checks the partial unique index, but PostgreSQL concurrency behavior and idempotency-key replay remain unverified/not implemented.
 4. Speech, LLM, network, and database failure behavior is tested; emergency human route remains available.
 5. Backup restoration and deployment rollback are demonstrated.
 6. Privacy/legal/vendor/hosting review and hospital operating procedures are approved.

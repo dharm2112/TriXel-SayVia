@@ -8,7 +8,7 @@
 - `X-Hospital-ID` selects a hospital context; the API must verify an active account, active hospital, active membership, and required server-side permission on every protected staff request.
 - Cookie-authenticated mutations require the matching `voicecare_csrf` cookie and `X-CSRF-Token` header.
 - Validate all input with typed request models and return stable error codes.
-- Mutating requests use `Idempotency-Key` where retry could duplicate a booking or queue operation.
+- Idempotency keys are required for any future endpoint whose retry contract supports replay. The current staff booking endpoint does not implement replay; a repeated booking attempt for an already-booked slot returns `409 SLOT_UNAVAILABLE`.
 - Use `409 Conflict` for unavailable slots/state conflicts, `401` for missing/invalid identity, `403` for insufficient permission, `404` for inaccessible/not found resources, `422` for invalid input, and `503` for unavailable dependencies.
 - Do not return patient-sensitive information in kiosk errors, public queue endpoints, or logs.
 
@@ -35,6 +35,17 @@
 | `POST /staff/memberships` | Provision an OIDC identity and assign its first hospital role | Hospital administrator + CSRF |
 | `PATCH /staff/memberships/{membership_id}` | Change a hospital-scoped role or activate/deactivate a membership | Hospital administrator + CSRF |
 | `PATCH /staff/users/{user_id}/status` | Activate/deactivate a staff account when it has no membership at another hospital | Hospital administrator + CSRF |
+| `POST /staff/patients` | Register a patient; server assigns a UUID and checks for a possible duplicate | Hospital administrator or receptionist + CSRF |
+| `POST /staff/patients/search` | Search patients by patient ID, name, or mobile in a JSON body; return masked mobile numbers | Hospital administrator or receptionist + CSRF |
+| `GET /staff/patients/{patient_id}` | Read a scoped patient profile and appointment history | Hospital administrator or receptionist |
+| `PATCH /staff/patients/{patient_id}` | Update permitted patient demographic/contact fields | Hospital administrator or receptionist + CSRF |
+| `GET /staff/appointment-options` | Return active hospital departments and doctors | Hospital administrator or receptionist |
+| `GET /staff/appointment-slots?date=&department_id=&doctor_id=` | List configured, currently available slots for a local calendar date | Hospital administrator or receptionist |
+| `POST /staff/appointments` | Reserve a persisted slot for a registered hospital patient | Hospital administrator or receptionist + CSRF |
+| `GET /staff/appointments?patient_id=&doctor_id=&date=` | List scoped appointments with optional filters | Hospital administrator or receptionist |
+| `GET /staff/appointments/{appointment_id}` | Read one appointment within the selected hospital | Hospital administrator or receptionist |
+| `POST /staff/appointments/{appointment_id}/cancel` | Cancel a scheduled/confirmed appointment and release its slot | Hospital administrator or receptionist + CSRF |
+| `PATCH /staff/appointments/{appointment_id}/status` | Confirm, complete, or mark a confirmed appointment no-show | Hospital administrator or receptionist + CSRF |
 | `GET /appointment-slots?doctor_id=&from=&to=` | List configured available slots | Patient/staff |
 | `POST /appointments` | Reserve a slot after explicit patient confirmation | Patient/staff; idempotent |
 | `GET /appointments/{id}` | View appointment through a scoped patient/staff context | Owner or permitted staff |
@@ -54,14 +65,25 @@
 
 | Role | Server-defined permissions |
 | --- | --- |
-| Hospital administrator | `staff:access`, `staff:read`, `staff:manage`, `hospital:settings:manage` |
-| Receptionist | `staff:access`, `patients:register`, `appointments:manage` |
+| Hospital administrator | `staff:access`, `staff:read`, `staff:manage`, `hospital:settings:manage`, `patients:register`, `patients:read`, `patients:update`, `appointments:read`, `appointments:book`, `appointments:cancel`, `appointments:status:update` |
+| Receptionist | `staff:access`, `patients:register`, `patients:read`, `patients:update`, `appointments:read`, `appointments:book`, `appointments:cancel`, `appointments:status:update` |
 | Doctor | `staff:access`, `appointments:manage`, `clinical:read`, `clinical:write`, `prescriptions:write` |
 | Laboratory staff | `staff:access`, `laboratory:read`, `laboratory:write` |
 | Pharmacist | `staff:access`, `prescriptions:read`, `prescriptions:dispense` |
 | Emergency staff | `staff:access`, `emergency:manage` |
 
-The role registry defines future workflow permissions, but corresponding patient, clinical, laboratory, pharmacy, emergency, and hospital-settings endpoints are not implemented yet. Existing directory and navigation endpoints remain public and return only configured fictional information.
+Patient registration/search/profile/update and the staff appointment endpoints listed above are implemented. Doctors do not yet receive these patient/appointment permissions: staff identities are not mapped to individual doctor records, so granting hospital-wide patient visibility would be unsafe. Clinical, laboratory, pharmacy, emergency, and hospital-settings endpoints are not implemented. Existing directory and navigation endpoints remain public and return only configured fictional information.
+
+### Patient and appointment behavior
+
+- Patient registration normalizes input and checks the composite hospital/name/date-of-birth/mobile identity. The check is not a substitute for real identity verification; a possible match returns `409 POSSIBLE_DUPLICATE_PATIENT` for staff review. Mobile number alone is not unique.
+- Patient search is tenant-scoped and returns only a masked mobile number. Full contact details are available only from the protected profile endpoint.
+- Search terms are sent in the request body rather than query strings to avoid placing identifying details in URL/access logs.
+- Appointment slots come from persisted schedule rows. Seeded rows are clearly marked `is_demo_schedule: true` and are fictional.
+- Booking conditionally claims an available slot and inserts the appointment in one transaction. A partial unique index on `slot_id` for scheduled/confirmed appointments is the final defense against two active bookings. A conflict returns `409 SLOT_UNAVAILABLE`.
+- Cancellation preserves appointment history and changes the slot back to available in the same transaction. Status transitions are scheduled → confirmed → completed/no-show; cancellation uses its dedicated endpoint.
+- Audit events record registration, duplicate attempts, patient searches/profile reads/updates, booking/conflict, cancellation, and status changes using safe metadata. Patient names, phone numbers, addresses, and appointment notes are not copied into audit details.
+- PostgreSQL transaction/race behavior remains pending until the dedicated PostgreSQL test database is available. SQLite tests verify API behavior and the partial unique index, but do not certify PostgreSQL concurrency behavior.
 
 Hospital administrators cannot modify their own role, membership, or account. A shared account with memberships at multiple hospitals cannot be globally activated/deactivated by one hospital; an administrator can only alter their hospital membership.
 

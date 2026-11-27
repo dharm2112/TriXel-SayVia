@@ -1,10 +1,20 @@
-from uuid import UUID
+from datetime import datetime, time, timedelta, timezone
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import Department, Doctor, Hospital, Location, NavigationEdge
+from app.models import (
+    AppointmentSlot,
+    Department,
+    Doctor,
+    Hospital,
+    Location,
+    NavigationEdge,
+)
 from app.models.base import Base
 
 DEMO_HOSPITAL = {
@@ -197,6 +207,9 @@ def seed_demo_data(session: Session) -> None:
         }
         _update_or_add(session, Doctor, UUID(record["doctor_id"]), values)
 
+    session.flush()
+    _seed_demo_appointment_slots(session, hospital_id, hospital.timezone)
+
     for record in DEMO_LOCATIONS:
         values = {
             **record,
@@ -221,6 +234,50 @@ def seed_demo_data(session: Session) -> None:
         _update_or_add(session, NavigationEdge, UUID(edge_id), values)
 
     session.commit()
+
+
+def _seed_demo_appointment_slots(
+    session: Session,
+    hospital_id: UUID,
+    timezone_name: str,
+) -> None:
+    hospital_timezone = ZoneInfo(timezone_name)
+    today = datetime.now(timezone.utc).astimezone(hospital_timezone).date()
+    demo_doctor_ids = tuple(UUID(record["doctor_id"]) for record in DEMO_DOCTORS)
+
+    for day_offset in range(1, 15):
+        slot_date = today + timedelta(days=day_offset)
+        if slot_date.weekday() >= 5:
+            continue
+
+        for doctor_id in demo_doctor_ids:
+            for hour, minute in ((9, 0), (9, 30), (10, 0), (10, 30)):
+                local_start = datetime.combine(
+                    slot_date,
+                    time(hour, minute),
+                    tzinfo=hospital_timezone,
+                )
+                starts_at = local_start.astimezone(timezone.utc)
+                existing_slot = session.scalar(
+                    select(AppointmentSlot.slot_id).where(
+                        AppointmentSlot.hospital_id == hospital_id,
+                        AppointmentSlot.doctor_id == doctor_id,
+                        AppointmentSlot.starts_at == starts_at,
+                    )
+                )
+                if existing_slot is not None:
+                    continue
+                session.add(
+                    AppointmentSlot(
+                        slot_id=uuid4(),
+                        hospital_id=hospital_id,
+                        doctor_id=doctor_id,
+                        starts_at=starts_at,
+                        ends_at=starts_at + timedelta(minutes=30),
+                        status="available",
+                        is_demo_schedule=True,
+                    )
+                )
 
 
 def main() -> None:
