@@ -68,6 +68,15 @@ The drawing is logical rather than a deployment commitment. Choose whether voice
 
 The LLM is optional. Deterministic API flows for booking, queue updates, and emergency help remain usable if it is unavailable.
 
+## Staff identity and authorization
+
+- Staff authenticate through an OIDC authorization-code flow implemented with Authlib. The identity-provider vendor remains undecided. VoiceCare links an account only by the configured issuer and immutable subject; a hospital administrator must provision the account and membership first.
+- The API stores no staff passwords or provider access tokens. It issues a random opaque, eight-hour application session cookie and stores only a hash of the token for revocation. Logout and account deactivation revoke the local session.
+- Active hospital membership is checked on every protected staff request. `X-Hospital-ID` selects a requested hospital but grants no access by itself; the API verifies that the authenticated account has an active membership there and that the hospital is active.
+- Role permissions are an API-owned allowlist. Frontend visibility is a convenience only and is never the authorization boundary.
+- Development login creates one fictional local administrator only when both `APP_ENV=development` and `AUTH_MODE=development` are configured. Settings validation rejects that mode outside development.
+- Audit events capture authentication outcomes, staff provisioning, membership/role changes, and authorization denials without tokens, passwords, or clinical payloads.
+
 ## Data and isolation
 
 - PostgreSQL is the authoritative store for hospital, schedule, appointment, queue, and approved knowledge metadata.
@@ -80,9 +89,13 @@ The LLM is optional. Deterministic API flows for booking, queue updates, and eme
 
 ### Local development
 
-- Docker Compose for web, API, PostgreSQL, Redis, and optional identity provider.
+- For the current identity stage, use a locally installed PostgreSQL instance; Docker is not required or modified.
+- SQLite is retained for fast unit tests. PostgreSQL integration tests are opt-in and require a disposable database named with a `_test` suffix.
+- Configure local staff login only with `APP_ENV=development` and `AUTH_MODE=development`. Production uses OIDC and HTTPS-only cookies.
 - Synthetic data seeded through a repeatable script.
 - `.env.example` contains placeholders only; local secrets are ignored and never committed.
+
+Containerization remains a separate future infrastructure stage.
 
 ### Pilot candidate
 

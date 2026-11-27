@@ -33,10 +33,13 @@ This document is an engineering baseline, not a legal opinion, security certific
 
 ## Identity, authorization, and tenancy
 
-- Use OIDC for staff authentication; do not store staff passwords in application tables.
+- Use the Authlib OIDC authorization-code client for staff authentication; do not store staff passwords or provider tokens in application tables. Accounts are matched only on the configured issuer and immutable subject and must be provisioned before sign-in.
 - Enforce tenant membership, role, resource ownership, and action-level permission in the API on every request.
-- Ignore client-provided role or tenant claims unless verified through trusted identity/membership mapping.
-- Apply least privilege, short sessions where appropriate, secure cookie/token handling, rate limits, and account revocation.
+- Treat the `X-Hospital-ID` request header as a selector, not authority: verify the account, hospital, membership, and permission on every protected staff request.
+- Store only the hash of a random opaque eight-hour session token. Use an HTTP-only `SameSite=Strict` cookie, secure cookies in production, CSRF double-submit verification for mutations, local logout revocation, and session revocation when a local account is deactivated.
+- Permit passwordless development login only when both `APP_ENV=development` and `AUTH_MODE=development` are explicit. Configuration rejects development authentication in production. This convenience flow is not production authentication.
+- A user may have memberships at several hospitals. Hospital-scoped role changes affect one membership; global account status can be changed only when the user has no other hospital memberships. Provider-side disablement and production SSO operations require a configured identity provider.
+- Staff accounts are provisioned by a hospital administrator against the configured issuer and subject; the actual OIDC provider has not yet been selected or exercised end-to-end.
 - Consider PostgreSQL row-level security as defense in depth; test background jobs and pooled connections to prevent tenant context leakage.
 - Separate kiosk sessions from staff identities; use narrow scope and expiration and never grant kiosk access to general patient searches.
 
@@ -63,8 +66,8 @@ This document is an engineering baseline, not a legal opinion, security certific
 
 ## Audit, logging, and incident readiness
 
-- Append audit events for privileged access and material schedule, booking, queue, knowledge, and permission changes.
-- Restrict audit-log write/delete privileges; monitor unusual access and cross-tenant authorization failures.
+- Append audit events for successful/failed login, logout, staff creation, role and membership changes, account activation/deactivation, and authorization failures. Events contain safe identifiers/reason codes, not passwords, session/CSRF tokens, provider tokens, or medical data.
+- The prototype exposes no audit update/delete API, but its application database role is not yet isolated from table ownership. Production must restrict audit-table privileges, protect exports/retention, and monitor unusual access and cross-tenant denials.
 - Log request IDs, actor/tenant identifiers where safe, operation names, latency, and error codes; avoid raw transcripts, tokens, secrets, and unnecessary patient identifiers.
 - Define alert owners and an incident response process before deployment, including suspected data exposure, provider outage, corrupted queue, and failed backup restore.
 - Retain security logs only as long as needed for approved operational/security purposes.

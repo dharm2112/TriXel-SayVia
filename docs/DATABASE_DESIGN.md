@@ -13,10 +13,9 @@
 | Table | Important fields | Relationships and constraints |
 | --- | --- | --- |
 | `hospitals` | `hospital_id` (UUID primary key), `name`, `address`, `phone`, `opening_hours`, `timezone`, `is_active`, timestamps | One row per hospital; public information is explicitly selected for the public API |
-| `users` | `id`, `oidc_subject`, `display_name`, `status`, timestamps | `oidc_subject` unique; no password storage when using OIDC |
-| `memberships` | `id`, `hospital_id`, `user_id`, `status` | Unique `(hospital_id, user_id)` |
-| `roles` | `id`, optional `hospital_id` for hospital-specific roles, `name` | Controlled role catalog |
-| `membership_roles` | `membership_id`, `role_id` | Unique pair; permissions are server-defined, not supplied by the UI |
+| `staff_users` | `user_id`, `oidc_issuer`, `oidc_subject`, `email`, `display_name`, `is_active`, timestamps | Unique `(oidc_issuer, oidc_subject)`; no password or provider token storage |
+| `hospital_memberships` | `membership_id`, `hospital_id`, `user_id`, `role`, `is_active`, timestamps | Unique `(hospital_id, user_id)`; role is checked against the supported role set; a user may join multiple hospitals |
+| `staff_sessions` | `session_id`, `user_id`, `token_hash`, `created_at`, `expires_at`, `revoked_at` | Only a hash of the random opaque cookie token is stored; sessions are revocable and expire |
 | `departments` | `department_id`, `hospital_id`, `name`, `description`, `is_active`, `created_at` | Unique `(hospital_id, name)`; read-only fictional directory in current slice |
 | `doctors` | `doctor_id`, `hospital_id`, `department_id`, `display_name`, `specialty`, `profile_summary`, `is_active`, `created_at` | Composite FK keeps the doctor and department in one hospital; directory does not imply schedule or availability |
 | `doctor_schedules` | `id`, `hospital_id`, `doctor_id`, `starts_at`, `ends_at`, `status` | `starts_at < ends_at`; schedule changes audited |
@@ -30,15 +29,17 @@
 | `knowledge_chunks` | `id`, `hospital_id`, `document_id`, `chunk_index`, `text`, `embedding`, metadata | Foreign key to document; vector index only after retrieval needs are measured |
 | `locations` | `location_id`, `hospital_id`, `floor_name`, `name`, `kind`, `x`, `y`, `is_active`, `created_at` | One manually configured floor in current slice |
 | `navigation_edges` | `navigation_edge_id`, `hospital_id`, `from_location_id`, `to_location_id`, `distance_meters`, `is_accessible`, `is_bidirectional`, `created_at` | Composite FKs keep both endpoints in one hospital; positive distance check |
-| `audit_events` | `id`, `hospital_id`, `actor_id`, `action`, `target_type`, `target_id`, `occurred_at`, safe metadata | Append-only to application roles; never store secrets, full clinical content, or unnecessary transcripts |
+| `audit_events` | `event_id`, optional `hospital_id` and `actor_user_id`, `action`, `outcome`, target identifiers, `reason_code`, safe JSON `details`, `occurred_at` | Application exposes inserts only; details are limited to safe role/status changes; never store secrets, tokens, clinical content, or unnecessary transcripts |
 
 ## Relationship sketch
 
 ```mermaid
 erDiagram
-  HOSPITALS ||--o{ MEMBERSHIPS : has
-  USERS ||--o{ MEMBERSHIPS : joins
-  MEMBERSHIPS ||--o{ MEMBERSHIP_ROLES : receives
+  HOSPITALS ||--o{ HOSPITAL_MEMBERSHIPS : has
+  STAFF_USERS ||--o{ HOSPITAL_MEMBERSHIPS : joins
+  STAFF_USERS ||--o{ STAFF_SESSIONS : authenticates
+  STAFF_USERS ||--o{ AUDIT_EVENTS : acts
+  HOSPITALS ||--o{ AUDIT_EVENTS : scopes
   HOSPITALS ||--o{ DOCTORS : lists
   HOSPITALS ||--o{ DEPARTMENTS : has
   DOCTORS ||--o{ APPOINTMENT_SLOTS : offers
@@ -70,7 +71,11 @@ Allocate tokens transactionally per `queue_session`. Keep appointment check-in s
 
 ## MVP schema versus future data
 
-Current migrations implement hospitals, the public read-only fictional directory, and a one-floor demonstration map. Later migrations should add OIDC-linked staff memberships/roles, schedules/slots, synthetic patients, appointments, idempotency, queue, approved FAQ documents/chunks, and audit events.
+Current migrations implement hospitals, the public read-only fictional directory, a one-floor demonstration map, OIDC-linked staff accounts and memberships, revocable staff sessions, and audit events. Schedule/slot, synthetic-patient, appointment, idempotency, queue, and approved FAQ tables remain future work.
+
+An account can have hospital-specific active/inactive memberships and roles. A global account status is applied only when the target has no membership at another hospital; otherwise administrators must change only the membership they own. Provider-side account status remains an identity-provider responsibility.
+
+Audit rows are append-only through the application API, but the prototype database role is not separated from schema ownership. Production must use restricted database roles and an independently protected audit-retention/export strategy before treating audit history as tamper-resistant.
 
 Do not add full medical history, diagnoses, prescriptions, laboratory results, medicine inventory, payment instruments, ambulance GPS history, or identity documents until the relevant workflows, roles, legal basis, consent, retention, and access controls have been reviewed.
 
