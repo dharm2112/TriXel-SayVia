@@ -1,0 +1,50 @@
+# VoiceCare Development Roadmap
+
+## Estimation assumptions
+
+Complexity and effort are planning ranges for a small team of 2-3 experienced engineers, with product/design input, synthetic data, and no hospital procurement or live integration delays. Person-weeks exclude external approval, vendor onboarding, legal review, and hospital-specific configuration. Re-estimate after discovery and each stage.
+
+## Stages
+
+| Stage | Scope and dependencies | Complexity / effort | Completion criteria |
+| --- | --- | --- | --- |
+| 0. Product and safety baseline | Confirm MVP, roles, workflow assumptions, approved fictional content, risks, and acceptance tests. This document set is the starting artifact. | Medium / 1-2 person-weeks | Product owner signs off MVP boundaries, role matrix, emergency fallback, and out-of-scope clinical/payment data. |
+| 1. Repository foundation | Next.js/TypeScript UI, FastAPI modular API, local Docker Compose, PostgreSQL, migrations, configuration/secrets pattern, CI checks, logging, seed data, test harness. Depends on Stage 0 approval. | Medium / 2-3 person-weeks | New developer can start stack from README; health checks pass; migrations and synthetic seed are repeatable; lint/type checks and API/UI tests run in CI. **Implemented and locally validated:** app skeleton, hospital model/migration, fictional seed, API health/info endpoints, frontend hospital-info display, automated tests, CI workflow, and local instructions. **Pending:** Docker/PostgreSQL Compose startup and PostgreSQL migration/API verification because Docker is unavailable in this environment. |
+| 2. Identity, tenancy, and staff shell | OIDC integration, memberships/roles, tenant context, staff shell, audit service, authorization tests. Depends on Stage 1. | High / 3-5 person-weeks | Unauthenticated/unauthorized/cross-tenant requests fail; staff actions record safe audit events; demo accounts use synthetic data only. |
+| 3. Verified directory, FAQs, and navigation | Seeded doctors/departments, administrator-managed FAQ approval, simple retrieval, one manually mapped floor and route graph, patient kiosk shell. Depends on Stage 2 and approved fictional content/map. | Medium / 3-5 person-weeks | Answers only approved facts; stale/unavailable answers fail safely; routes use configured edges; unsupported route returns no fabricated directions. |
+| 4. Appointment and hybrid queue MVP | Schedule slots, atomic booking/cancellation, idempotency, reception check-in, walk-in token, queue display, staff adjustments. Depends on Stage 2 and role/workflow sign-off. | High / 4-6 person-weeks | Concurrency tests prove one active booking per slot; retried requests do not duplicate; appointment and walk-in flows share one queue/session; no automatic clinical priority. |
+| 5. Voice and multilingual usability | ASR/TTS adapter, Gujarati/Hindi/English utterance evaluation, mic states, transcript correction, confirmation UX, accessibility and noisy-room tests. Depends on Stages 3-4 and candidate speech provider evaluation. | High / 3-6 person-weeks | Test set has agreed transcription/task-completion thresholds per language; failures fall back to touch/text/help; no booking is committed from unconfirmed recognition. |
+| 6. Pilot hardening | Security review, load/concurrency tests, backups/restore, monitoring, data-retention controls, staff training, emergency drill, deployment runbook, privacy/legal review. Depends on a stable Stage 5 build and actual hospital partner. | High / 4-8 person-weeks plus review lead time | Hospital approves operating procedures; recovery and access-control tests pass; no real data is used until legal, security, vendor, and operational gates pass. |
+| 7. Patient records and department workflows | Introduce one workflow at a time: consent/identity, doctor consultation, lab, pharmacy, billing and notifications. Requires clinical governance, data model, permissions, hospital integration, and legal/security approval. | Very high / 8-20+ person-weeks per selected workflow | Each workflow has a named operational owner, end-to-end reconciliation, audit and role tests, staff training, and rollback plan. |
+| 8. Interoperability and multi-hospital scale | Validate current ABDM/FHIR requirements with official specifications and participating hospital; adapters, consent flows, tenant operations, integration certification and support. | Very high / discovery required | Demonstrated conformance against the selected current profiles, partner acceptance, tenant isolation testing, operations and support model. |
+| 9. Commercial deployment | Reliability targets, service agreements, support/on-call, disaster recovery, procurement, accessibility, analytics/privacy controls, release management, customer onboarding. | Very high / ongoing | Contractual, operational, security, support, and product acceptance gates completed for each deployment; no blanket compliance claim. |
+
+## MVP boundary
+
+Stages 1-5 form the proposed product MVP. Stage 0 is the approval gate. Use only synthetic patient, schedule, FAQ, and queue data. The MVP can demonstrate real transaction behavior against its own database but is not ready for clinical use or real patient data.
+
+## Prototype simulation versus real integration
+
+| Capability | Prototype | Must be real before production/pilot |
+| --- | --- | --- |
+| Doctors, departments, schedules | Seeded fictional records | Hospital-authorized directory and schedule source; ownership and refresh process |
+| FAQ/RAG | Curated fictional policy/facility files | Approved versioned hospital sources, update/expiry governance, multilingual quality evaluation |
+| Appointment slot booking | Real transaction in prototype PostgreSQL | Production-grade schedule synchronization and reconciliation with hospital process |
+| Queue | Real application queue using sample events | Staff procedure, operational display, downtime process; clinical priority remains human-controlled |
+| Indoor map | Manually drawn fictional floor graph | Verified hospital floor plan, accessibility routes, signage/landmark review |
+| Voice | Cloud/vendor sandbox or mocked adapter during early work | Tested and contracted speech service, region/retention review, per-language user acceptance |
+| Emergency alert | Simulated staff alert plus visible contact instructions | Staff-owned, monitored alert path and rehearsed response; no AI triage |
+| Payments, SMS/WhatsApp, ambulance | Simulated only, outside MVP | Contracted providers, consent/security controls, reconciliation and failure operations |
+| HIS/EMR/ABDM | Adapter stubs and contract tests only | Partner-specific specifications, consent, security testing, current official standards validation |
+
+## Priorities for the first engineering increment
+
+After product-owner approval:
+
+1. Create a minimal repository skeleton and local setup with no real integrations.
+2. Add CI for formatting/lint, type checking, and focused unit/API tests.
+3. Add database migrations and tenant-aware base entities.
+4. Implement health/readiness endpoints and a synthetic-data seed.
+5. Demonstrate one patient screen calling one API endpoint end-to-end.
+
+Do not begin appointment, clinical, payments, or patient-record code until the relevant workflow/role contract is approved.
