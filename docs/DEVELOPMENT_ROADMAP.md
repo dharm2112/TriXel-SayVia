@@ -10,8 +10,8 @@ Complexity and effort are planning ranges for a small team of 2-3 experienced en
 | --- | --- | --- | --- |
 | 0. Product and safety baseline | Confirm MVP, roles, workflow assumptions, approved fictional content, risks, and acceptance tests. This document set is the starting artifact. | Medium / 1-2 person-weeks | Product owner signs off MVP boundaries, role matrix, emergency fallback, and out-of-scope clinical/payment data. |
 | 1. Repository foundation | Next.js/TypeScript UI, FastAPI modular API, local Docker Compose, PostgreSQL, migrations, configuration/secrets pattern, CI checks, logging, seed data, test harness. Depends on Stage 0 approval. | Medium / 2-3 person-weeks | New developer can start stack from README; health checks pass; migrations and synthetic seed are repeatable; lint/type checks and API/UI tests run in CI. **Implemented and locally validated:** app skeleton, hospital model/migration, fictional seed, API health/info endpoints, frontend hospital-info display, automated tests, CI workflow, and local instructions. **Pending:** Docker/PostgreSQL Compose startup and PostgreSQL migration/API verification because Docker is unavailable in this environment. |
-| 2. Identity, tenancy, and staff shell | OIDC integration, memberships/roles, tenant context, staff shell, audit service, authorization tests. Depends on Stage 1. | High / 3-5 person-weeks | Unauthenticated/unauthorized/cross-tenant requests fail; staff actions record safe audit events; demo accounts use synthetic data only. |
-| 3. Verified directory, FAQs, and navigation | Seeded doctors/departments, administrator-managed FAQ approval, simple retrieval, one manually mapped floor and route graph, patient kiosk shell. Depends on Stage 2 and approved fictional content/map. | Medium / 3-5 person-weeks | Answers only approved facts; stale/unavailable answers fail safely; routes use configured edges; unsupported route returns no fabricated directions. |
+| 2. Identity, tenancy, and staff shell | OIDC integration, memberships/roles, hospital context, staff shell, audit service, authorization tests. Depends on Stage 1; provider-neutral OIDC validation can precede provider selection. | High / 3-5 person-weeks | Unauthenticated/unauthorized/cross-hospital requests fail; staff actions record safe audit events; demo accounts use synthetic data only. **Pending.** |
+| 3. Verified directory, FAQs, and navigation | Seeded doctors/departments, administrator-managed FAQ approval, simple retrieval, one manually mapped floor and route graph, patient kiosk shell. Staff-managed knowledge administration depends on Stage 2. | Medium / 3-5 person-weeks | Answers only approved facts; stale/unavailable answers fail safely; routes use configured edges; unsupported route returns no fabricated directions. **Public read-only slice implemented ahead of Stage 2:** fictional departments/doctors and deterministic shortest/accessibility-aware routes; FAQ administration/RAG remains pending. |
 | 4. Appointment and hybrid queue MVP | Schedule slots, atomic booking/cancellation, idempotency, reception check-in, walk-in token, queue display, staff adjustments. Depends on Stage 2 and role/workflow sign-off. | High / 4-6 person-weeks | Concurrency tests prove one active booking per slot; retried requests do not duplicate; appointment and walk-in flows share one queue/session; no automatic clinical priority. |
 | 5. Voice and multilingual usability | ASR/TTS adapter, Gujarati/Hindi/English utterance evaluation, mic states, transcript correction, confirmation UX, accessibility and noisy-room tests. Depends on Stages 3-4 and candidate speech provider evaluation. | High / 3-6 person-weeks | Test set has agreed transcription/task-completion thresholds per language; failures fall back to touch/text/help; no booking is committed from unconfirmed recognition. |
 | 6. Pilot hardening | Security review, load/concurrency tests, backups/restore, monitoring, data-retention controls, staff training, emergency drill, deployment runbook, privacy/legal review. Depends on a stable Stage 5 build and actual hospital partner. | High / 4-8 person-weeks plus review lead time | Hospital approves operating procedures; recovery and access-control tests pass; no real data is used until legal, security, vendor, and operational gates pass. |
@@ -37,14 +37,14 @@ Stages 1-5 form the proposed product MVP. Stage 0 is the approval gate. Use only
 | Payments, SMS/WhatsApp, ambulance | Simulated only, outside MVP | Contracted providers, consent/security controls, reconciliation and failure operations |
 | HIS/EMR/ABDM | Adapter stubs and contract tests only | Partner-specific specifications, consent, security testing, current official standards validation |
 
-## Priorities for the first engineering increment
+## Current execution order
 
-After product-owner approval:
+1. Finish Phase 1 PostgreSQL/Compose runtime verification when Docker becomes available; keep using SQLite only for portable development tests.
+2. Implement Stage 2 OIDC-backed staff identity, hospital memberships, role checks, audit service, and staff shell without tying the application to a specific identity vendor.
+3. Add hospital-approved FAQ ingestion/retrieval behind staff authorization; continue using fictional documents.
+4. Implement schedule/appointment/queue workflows only after Stage 2 and workflow/role acceptance.
+5. Add voice only after directory/navigation, appointments, and queue workflows have deterministic APIs and have been reviewed.
 
-1. Create a minimal repository skeleton and local setup with no real integrations.
-2. Add CI for formatting/lint, type checking, and focused unit/API tests.
-3. Add database migrations and tenant-aware base entities.
-4. Implement health/readiness endpoints and a synthetic-data seed.
-5. Demonstrate one patient screen calling one API endpoint end-to-end.
+The read-only public directory/navigation slice may be developed before Stage 2 because it contains only fictional data and no staff-managed writes. It does not change the Stage 2 prerequisite for protected operations.
 
 Do not begin appointment, clinical, payments, or patient-record code until the relevant workflow/role contract is approved.

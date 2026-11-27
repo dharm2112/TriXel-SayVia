@@ -4,7 +4,7 @@ VoiceCare is a proposed multilingual, voice-first hospital assistance and operat
 
 ## Project status
 
-Phase 1 foundation is implemented and locally validated against SQLite for migration, seed, API, and rendered frontend behavior. PostgreSQL/Compose runtime verification remains pending because Docker is not installed in the current environment. The prototype uses fictional data only and is not for clinical use. No real patient records, hospital integration, or voice AI are included.
+The foundation now serves fictional hospital, department, and doctor information and computes routes from a configured one-floor demo map. Phase 1 migration, seed, API, and frontend behavior are locally validated against SQLite; PostgreSQL/Compose runtime verification remains pending because Docker is not installed in the current environment. The prototype is not for clinical use. No real patient records, hospital integration, or voice AI are included.
 
 ## Proposed first release
 
@@ -40,7 +40,33 @@ Copy-Item .env.example .env
 docker compose up --build
 ```
 
-The frontend is at `http://localhost:3000`; the API is at `http://localhost:8000`; interactive API documentation is at `http://localhost:8000/docs`. On first startup, the API applies Alembic migrations and inserts fictional hospital seed data. Do not commit `.env`.
+The frontend is at `http://localhost:3000`; the API is at `http://localhost:8000`; interactive API documentation is at `http://localhost:8000/docs`. On first startup, the API applies Alembic migrations and inserts fictional hospital, directory, and map seed data. Do not commit `.env`.
+
+### Development without Docker
+
+SQLite can run the fictional directory and navigation slice locally while Docker is unavailable. This is a development fallback only; it does not verify PostgreSQL or support production/concurrent booking workloads.
+
+In the first PowerShell terminal:
+
+```powershell
+Set-Location backend
+uv sync --locked --extra dev
+$env:DATABASE_URL = "sqlite+pysqlite:///./voicecare-dev.db"
+uv run alembic upgrade head
+uv run python -m app.seed
+uv run uvicorn app.main:app --reload
+```
+
+In a second terminal:
+
+```powershell
+Set-Location frontend
+npm ci
+$env:API_BASE_URL = "http://127.0.0.1:8000"
+npm run dev
+```
+
+Open `http://localhost:3000`. The SQLite database file is local-only and ignored by Git.
 
 Install the backend test dependencies and run the backend tests:
 
@@ -63,6 +89,6 @@ npm run build
 
 ## Next step
 
-Complete and verify the Phase 1 repository foundation, including PostgreSQL-backed migration/seed execution and frontend-to-API display. Then review the tested results before beginning the next roadmap phase. Do not start voice AI until that review.
+Next: implement provider-neutral OIDC staff identity, hospital membership/role checks, audit service, and a staff shell. PostgreSQL/Compose runtime verification remains pending until Docker is available. Do not start voice AI until appointment and queue APIs are built and reviewed.
 
 Do not add real patient data, clinical records, payment processing, or live hospital integrations until the applicable product, security, privacy, legal, vendor, and hospital approval gates are complete.

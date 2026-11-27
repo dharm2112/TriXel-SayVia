@@ -17,7 +17,7 @@ body {
 }
 
 .hospital-card {
-  width: min(100%, 46rem);
+  width: min(100%, 60rem);
   padding: clamp(1.5rem, 5vw, 3rem);
   border: 1px solid #d5e5e2;
   border-radius: 1.25rem;
@@ -78,9 +78,158 @@ h1 {
   font-size: 0.9rem;
 }
 
+.content-section {
+  margin-top: 2rem;
+}
+
+.content-section h2,
+.content-card h2 {
+  margin: 0 0 1rem;
+  color: #123b38;
+  font-size: 1.5rem;
+}
+
+.directory-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+.content-card {
+  padding: 1.25rem;
+  border: 1px solid #d5e5e2;
+  border-radius: 0.9rem;
+  background: #fafffe;
+}
+
+.content-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.2rem;
+}
+
+.content-card p {
+  margin: 0.5rem 0;
+  color: #46615f;
+  line-height: 1.5;
+}
+
+.content-card small {
+  color: #52716e;
+}
+
+.section-description {
+  color: #46615f;
+  line-height: 1.5;
+}
+
+.route-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.route-form label:not(.checkbox-label) {
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 700;
+}
+
+.route-form select {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.6rem;
+  border: 1px solid #9dbbb6;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: #173b3a;
+  font: inherit;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+}
+
+.checkbox-label input {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.route-form button {
+  min-height: 3rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: #14796f;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.route-form button:disabled {
+  background: #779894;
+  cursor: not-allowed;
+}
+
+.status-message {
+  padding: 0.8rem;
+  border-radius: 0.5rem;
+  background: #fff3e8;
+  color: #713e0e;
+}
+
+.route-result {
+  margin-top: 1.5rem;
+}
+
+.route-result ol {
+  display: grid;
+  gap: 0.75rem;
+  padding-left: 1.5rem;
+}
+
+.route-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 24rem;
+  border: 1px solid #d5e5e2;
+  border-radius: 0.75rem;
+  background:
+    linear-gradient(#edf4f2 1px, transparent 1px),
+    linear-gradient(90deg, #edf4f2 1px, transparent 1px),
+    #fff;
+  background-size: 25px 25px;
+}
+
+.map-label {
+  fill: #173b3a;
+  font-size: 12px;
+}
+
+.map-caption {
+  color: #52716e;
+  font-size: 0.875rem;
+}
+
+.route-result li span,
+.route-result li small {
+  display: block;
+}
+
+.route-result li small {
+  margin-top: 0.2rem;
+  color: #52716e;
+}
+
 @media (min-width: 40rem) {
   .hospital-details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1.5rem;
+  }
+
+  .directory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

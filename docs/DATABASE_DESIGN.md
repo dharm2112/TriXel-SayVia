@@ -17,8 +17,8 @@
 | `memberships` | `id`, `hospital_id`, `user_id`, `status` | Unique `(hospital_id, user_id)` |
 | `roles` | `id`, optional `hospital_id` for hospital-specific roles, `name` | Controlled role catalog |
 | `membership_roles` | `membership_id`, `role_id` | Unique pair; permissions are server-defined, not supplied by the UI |
-| `departments` | `id`, `hospital_id`, `name`, `status` | Unique normalized name per hospital |
-| `doctors` | `id`, `hospital_id`, optional `user_id`, `display_name`, `specialty`, `status` | Patient-facing directory fields only in MVP |
+| `departments` | `department_id`, `hospital_id`, `name`, `description`, `is_active`, `created_at` | Unique `(hospital_id, name)`; read-only fictional directory in current slice |
+| `doctors` | `doctor_id`, `hospital_id`, `department_id`, `display_name`, `specialty`, `profile_summary`, `is_active`, `created_at` | Composite FK keeps the doctor and department in one hospital; directory does not imply schedule or availability |
 | `doctor_schedules` | `id`, `hospital_id`, `doctor_id`, `starts_at`, `ends_at`, `status` | `starts_at < ends_at`; schedule changes audited |
 | `appointment_slots` | `id`, `hospital_id`, `doctor_id`, `starts_at`, `ends_at`, `status`, `version` | Unique `(hospital_id, doctor_id, starts_at)`; slot is the reservation boundary |
 | `patients` | `id`, `hospital_id`, `display_name`, optional verified lookup fields, timestamps | Prototype uses synthetic values; minimize and protect identifiers |
@@ -28,8 +28,8 @@
 | `queue_entries` | `id`, `hospital_id`, `queue_session_id`, optional `appointment_id`, `token`, `source`, `status`, `checked_in_at`, `called_at` | Unique `(hospital_id, queue_session_id, token)`; a check prevents an appointment being checked in twice into the active queue |
 | `knowledge_documents` | `id`, `hospital_id`, `title`, `locale`, `source_label`, `status`, `effective_from`, `effective_to`, `approved_by`, timestamps | Only approved/in-date documents are retrievable |
 | `knowledge_chunks` | `id`, `hospital_id`, `document_id`, `chunk_index`, `text`, `embedding`, metadata | Foreign key to document; vector index only after retrieval needs are measured |
-| `locations` | `id`, `hospital_id`, `floor_id`, `name`, `kind`, coordinates, accessibility metadata | One mapped floor in MVP |
-| `navigation_edges` | `id`, `hospital_id`, `floor_id`, `from_location_id`, `to_location_id`, `distance`, `accessible` | Directed/bidirectional edge policy is explicit; validate positive distance |
+| `locations` | `location_id`, `hospital_id`, `floor_name`, `name`, `kind`, `x`, `y`, `is_active`, `created_at` | One manually configured floor in current slice |
+| `navigation_edges` | `navigation_edge_id`, `hospital_id`, `from_location_id`, `to_location_id`, `distance_meters`, `is_accessible`, `is_bidirectional`, `created_at` | Composite FKs keep both endpoints in one hospital; positive distance check |
 | `audit_events` | `id`, `hospital_id`, `actor_id`, `action`, `target_type`, `target_id`, `occurred_at`, safe metadata | Append-only to application roles; never store secrets, full clinical content, or unnecessary transcripts |
 
 ## Relationship sketch
@@ -70,7 +70,7 @@ Allocate tokens transactionally per `queue_session`. Keep appointment check-in s
 
 ## MVP schema versus future data
 
-The first migration set should implement hospitals, OIDC-linked staff memberships/roles, departments, doctors, schedules/slots, synthetic patients, appointments, idempotency, queue, approved FAQ documents/chunks, one-floor map, and audit events.
+Current migrations implement hospitals, the public read-only fictional directory, and a one-floor demonstration map. Later migrations should add OIDC-linked staff memberships/roles, schedules/slots, synthetic patients, appointments, idempotency, queue, approved FAQ documents/chunks, and audit events.
 
 Do not add full medical history, diagnoses, prescriptions, laboratory results, medicine inventory, payment instruments, ambulance GPS history, or identity documents until the relevant workflows, roles, legal basis, consent, retention, and access controls have been reviewed.
 

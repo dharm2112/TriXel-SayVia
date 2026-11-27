@@ -1,3 +1,12 @@
+import { NavigationForm } from "@/app/navigation-form";
+import {
+  getDepartments,
+  getDoctors,
+  getLocations,
+  type Department,
+  type Doctor,
+  type Location,
+} from "@/lib/directory";
 import { getHospitalInfo, type HospitalInfo } from "@/lib/hospital-info";
 
 export const dynamic = "force-dynamic";
@@ -10,11 +19,19 @@ export default async function Home() {
   }
 
   let hospital: HospitalInfo | undefined;
+  let departments: Department[] = [];
+  let doctors: Doctor[] = [];
+  let locations: Location[] = [];
 
   try {
-    hospital = await getHospitalInfo(apiBaseUrl);
+    [hospital, departments, doctors, locations] = await Promise.all([
+      getHospitalInfo(apiBaseUrl),
+      getDepartments(apiBaseUrl),
+      getDoctors(apiBaseUrl),
+      getLocations(apiBaseUrl),
+    ]);
   } catch (error) {
-    console.error("Could not load hospital information.", error);
+    console.error("Could not load hospital directory information.", error);
   }
 
   if (!hospital) {
@@ -54,6 +71,34 @@ export default async function Home() {
         <p className="demo-notice">
           Demonstration only — this site uses fictional hospital information.
         </p>
+        <section className="content-section" aria-labelledby="departments-title">
+          <h2 id="departments-title">Departments</h2>
+          <div className="directory-grid">
+            {departments.map((department) => (
+              <article className="content-card" key={department.department_id}>
+                <h3>{department.name}</h3>
+                <p>{department.description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+        <section className="content-section" aria-labelledby="doctors-title">
+          <h2 id="doctors-title">Doctor directory</h2>
+          <div className="directory-grid">
+            {doctors.map((doctor) => (
+              <article className="content-card" key={doctor.doctor_id}>
+                <h3>{doctor.display_name}</h3>
+                <p>{doctor.specialty}</p>
+                <p>{doctor.profile_summary}</p>
+                <small>Department: {doctor.department_name}</small>
+              </article>
+            ))}
+          </div>
+          <p className="demo-notice">
+            Doctor profiles are fictional. Schedules and appointment availability are not shown.
+          </p>
+        </section>
+        <NavigationForm locations={locations} />
       </section>
     </main>
   );

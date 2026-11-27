@@ -22,6 +22,8 @@
 | `POST /kiosk/sessions/{id}/turns` | Submit text/transcript; receive grounded answer or typed action proposal | Kiosk session |
 | `GET /departments` | List active departments | Patient/staff |
 | `GET /doctors` | Search configured doctors/specialties | Patient/staff |
+| `GET /navigation/locations` | List active configured locations for the selected hospital | Patient/staff |
+| `POST /navigation/routes` | Find a configured shortest path, optionally restricting to accessible edges | Patient/staff |
 | `GET /appointment-slots?doctor_id=&from=&to=` | List configured available slots | Patient/staff |
 | `POST /appointments` | Reserve a slot after explicit patient confirmation | Patient/staff; idempotent |
 | `GET /appointments/{id}` | View appointment through a scoped patient/staff context | Owner or permitted staff |
@@ -87,6 +89,8 @@ The conversation endpoint may return a discriminated response such as:
 - `unavailable`: explicit dependency/service failure.
 
 The LLM can propose only enumerated intents such as `search_doctors`, `search_slots`, `request_booking_confirmation`, and `find_route`. It cannot provide SQL, arbitrary tool names, URLs, role changes, or a final success result for a transaction. The API executes a confirmed action through the same domain services as the staff UI.
+
+The current directory, location, and route endpoints return only configured fictional prototype data. The route request accepts origin/destination UUIDs and an optional accessible-only flag; it never creates a route from free-form or model-generated locations.
 
 ## Realtime and notifications
 
