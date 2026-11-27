@@ -1,0 +1,86 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #f2f7f6;
+  color: #173b3a;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.page-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 2rem 1rem;
+}
+
+.hospital-card {
+  width: min(100%, 46rem);
+  padding: clamp(1.5rem, 5vw, 3rem);
+  border: 1px solid #d5e5e2;
+  border-radius: 1.25rem;
+  background: #fff;
+  box-shadow: 0 1rem 3rem rgb(23 59 58 / 8%);
+}
+
+.eyebrow {
+  margin: 0 0 0.75rem;
+  color: #14796f;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0;
+  color: #123b38;
+  font-size: clamp(2rem, 6vw, 3rem);
+  line-height: 1.15;
+}
+
+.intro {
+  margin: 1rem 0 2rem;
+  color: #46615f;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+.hospital-details {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+}
+
+.hospital-details div {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid #e6efed;
+}
+
+.hospital-details dt {
+  margin-bottom: 0.25rem;
+  color: #52716e;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.hospital-details dd {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+
+.demo-notice {
+  margin: 1.5rem 0 0;
+  color: #596e6c;
+  font-size: 0.9rem;
+}
+
+@media (min-width: 40rem) {
+  .hospital-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+}
