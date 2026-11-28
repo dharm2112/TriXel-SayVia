@@ -50,21 +50,27 @@ The MVP uses fictional data only. It does not diagnose, triage, prescribe, proce
 - Emergency care must not wait for registration, payment, patient ID, or AI interaction.
 - Clinical priority is set only by authorised clinical personnel.
 
-## Proposed architecture and stack
+## Architecture and zero-additional-cost prototype direction
 
 Use a modular monolith with:
 
-- **Patient and staff web application:** Next.js, React, TypeScript, responsive kiosk/tablet layouts.
-- **Backend:** Python 3, FastAPI, Pydantic, and SQLAlchemy/Alembic; a single API deployable organized by domain modules.
-- **Authoritative store:** PostgreSQL; use transactions, constraints, and row-level tenant scoping. Add `pgvector` only for the grounded FAQ/document retrieval module.
-- **Background work:** Redis-backed worker for reminders and retryable integration jobs; no business transaction relies on a browser task or in-process background callback.
+- **Patient and staff web application:** Next.js, TypeScript, Tailwind CSS as the target styling choice, responsive kiosk/tablet layouts; Vercel is the target host.
+- **Backend:** Python 3, FastAPI, Pydantic, SQLAlchemy/Alembic in a modular monolith; Render is the target host.
+- **Authoritative store:** PostgreSQL for hospital and transaction data. Existing PostgreSQL is used for development and can be evaluated for approved knowledge retrieval. Evaluate PostgreSQL full-text search and open-source multilingual embeddings/`pgvector` before choosing a vector design.
 - **Identity:** OIDC-compatible identity provider; staff roles and hospital membership are enforced by the API. Select the operational provider during deployment design.
-- **Voice:** Azure Speech is selected for the initial prototype adapter. Its published support tables list `gu-IN`, `hi-IN`, and `en-IN` for relevant speech features; this is not proof of quality, endpoint availability, or production suitability. Real-recording evaluation remains required.
-- **Conversation:** The initial assistant uses deterministic, allow-listed read actions for existing hospital data. No LLM, FAQ/RAG, patient transaction, or model-driven tool execution is enabled.
+- **Voice:** Sarvam AI is the target STT/TTS provider for Gujarati (`gu-IN`), Hindi (`hi-IN`), and Indian English (`en-IN`), behind replaceable backend adapters. This is a direction, not an implemented integration or quality claim. The current prototype contains Azure Speech adapters and mocked provider tests.
+- **Intelligence:** Plan for approved-source RAG, replaceable LLM provider, intent/action classification, structured Pydantic decisions, bounded session memory, and backend safety/authorization checks. None of the RAG or LLM integration is implemented.
+- **Knowledge:** Separate approved static sources (hospital FAQs, policies, uploaded documents, facilities, visiting rules, insurance/billing information, and navigation guidance) from dynamic PostgreSQL data (departments, doctor profiles and verified schedules, appointment state, and registration instructions). Dynamic facts and transaction outcomes must be fetched/confirmed by authorized application services.
 - **Maps:** SVG/JSON floor plans and a small graph-routing module for the first manually mapped floor; no indoor positioning in MVP.
-- **Packaging/operations:** Native local dependencies for current development; Docker/containerization is out of this stage and remains a separate future infrastructure decision. Production deployment target is undecided.
+- **Hosting and cost:** Vercel frontend and Render backend are the target prototype deployment, subject to checking current plan eligibility, resource limits, sleep/availability behavior, data location, and terms. Sarvam credits/free allowance, LLM limits, and embedding compute are finite and must be monitored. No paid service or additional infrastructure is assumed or authorized; no free tier is guaranteed or unlimited. Native local development remains supported; Docker is out of scope.
 
 This keeps early development understandable and testable without splitting the product into microservices. Extract a module only when scale, isolation, team ownership, or a required integration justifies the cost.
+
+## Intelligence and data boundaries
+
+The planned turn pipeline is: capture selected language and speech/text input; transcribe through the STT adapter; classify intent and safety; retrieve approved static knowledge when needed; look up current dynamic database facts when needed; produce a schema-validated response/action proposal; validate it in backend domain services; then render text and optionally synthesize speech. Retrieved content is untrusted evidence, never authority to execute an action or proof that a transaction happened.
+
+The LLM may propose an allow-listed action but may not access SQL, mutate records, choose a tenant, or bypass staff permissions. Any consequential action requires established identity, scoped authorization, validated parameters, explicit confirmation, duplicate protection, and a successful authoritative backend response. Public voice patient and appointment actions remain unavailable.
 
 ## Principal risks and responses
 
@@ -80,7 +86,7 @@ This keeps early development understandable and testable without splitting the p
 
 ## Project status and approval gate
 
-The product owner approved the overall stack and modular-monolith direction and approved the initial voice slice: Azure Speech behind a provider adapter, deterministic conversation/action handling, and public read-only hospital information/navigation. The `/assistant` prototype supports text input and has microphone/transcription/speech-generation adapters, but requires local Azure configuration and has not been tested with real recordings. Supported languages are selected manually; speech quality and automatic language detection are not verified. Patient/appointment actions remain staff-only because there is no patient identity flow. Emergency assistance displays a `tel:112` path and directions to reception but does not send an alert. PostgreSQL integration and live OIDC-provider verification remain pending. These documents and the prototype are not a deployed system or compliance assessment.
+The current application has a `/assistant` prototype with typed questions, microphone capture, transcript editing, deterministic read-only intents, and Azure Speech STT/TTS adapters. Automated provider tests use mocks; real microphone operation, provider calls, playback, and speech quality in the three locales have not been verified. The current voice assistant is not RAG- or LLM-backed. Sarvam AI STT/TTS is the new target choice and requires an adapter implementation, backend-only credentials, account/credit/limit checks, and real-device validation. Vercel and Render are target hosting choices, not verified deployments. PostgreSQL migrations, seed, model check, and the opt-in PostgreSQL integration smoke test have passed locally; broader PostgreSQL concurrency and deployment operations remain to be verified. Live OIDC-provider verification remains pending and is outside the current voice-first milestone. The prototype uses synthetic data only and is not a deployed system or compliance assessment.
 
 ## Related documents
 
@@ -91,3 +97,4 @@ The product owner approved the overall stack and modular-monolith direction and 
 - [Development roadmap](./DEVELOPMENT_ROADMAP.md)
 - [Security and safety](./SECURITY_AND_SAFETY.md)
 - [Technology decisions](./TECHNOLOGY_DECISIONS.md)
+- [Master project plan](./MASTER_PROJECT_PLAN.md)

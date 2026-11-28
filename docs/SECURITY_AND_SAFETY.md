@@ -22,8 +22,11 @@ This document is an engineering baseline, not a legal opinion, security certific
 - Do not collect identity documents, payment data, medical history, diagnoses, or prescription/lab data.
 - Do not retain raw microphone audio by default. Keep transcripts out of application logs and audit metadata unless a separately approved, minimized, consented test process requires them.
 - Publish a concise notice before using microphone or sending content to an external speech/LLM provider.
-- The initial `/assistant` prototype requires acknowledgment before microphone recording. Browser audio and generated response text are sent to the configured Azure Speech resource; VoiceCare holds recordings only in browser/API request memory and does not store audio or transcripts. Azure service processing, retention, region, and contract terms are not yet reviewed for real patient data.
+- The initial `/assistant` prototype requires acknowledgment before microphone recording. Browser audio and generated response text are sent to the configured speech provider; VoiceCare does not persist audio. The current code uses an Azure Speech adapter; Sarvam AI is the target replacement and is not yet integrated or validated. Review the selected provider's processing, retention, region, quotas/credits, and terms before use with any real data.
 - The current voice assistant is deterministic and read-only. It can return configured hospital hours/address/contact data, departments, and doctor directory entries only. Patient registration/search and appointment actions are refused and routed to reception; no patient identity is established in a public voice session.
+- The current voice assistant also answers configured one-floor demo directions and keeps only bounded in-memory turn text for an active session. It does not store audio or transcripts and exposes no session data to another session ID.
+- Public voice sessions do not connect patient or appointment actions. A generated or recognized phrase cannot create, change, or cancel a patient or appointment record.
+- The current in-process conversation turn list is bounded and clearable by a client-supplied session UUID, but has no reliable TTL or authenticated user/hospital binding and does not provide production-grade contextual memory. Do not rely on it for identity, authorization, consent, or patient separation. A production session design must enforce expiry and hospital/user isolation server-side.
 
 ### Before real data
 
@@ -63,14 +66,17 @@ This document is an engineering baseline, not a legal opinion, security certific
 
 - Filter knowledge by tenant, active approval, effective dates, and language before model context assembly.
 - Store source/version references with answers where appropriate. Treat uploaded documents and retrieved text as untrusted input, not instructions.
+- Keep approved static knowledge (FAQs, policies, uploaded content, visiting rules, facilities, insurance/billing explanations, registration instructions, navigation guidance) distinct from dynamic authoritative database lookups (hospital, departments, doctors/schedules, appointments, registration). Retrieval content cannot prove current availability, a transaction, identity, or authorization.
 - Use structured schemas and allow-listed tools. No unrestricted database, shell, browser, or arbitrary network access for the model.
 - Require user confirmation for any consequential action and backend re-validation at execution time.
+- A future LLM may propose actions only. The backend must enforce hospital scope, staff RBAC, identity, required parameters, current business state, explicit confirmation, duplicate protection, and transaction rules. Report success only after backend commit confirmation.
 - Do not use clinical records as RAG sources in the MVP. Any later clinical decision support is a separately governed product requiring clinical safety review.
 - Minimize prompts and redact identifiers. Configure provider retention/training settings only after contract and privacy review.
 - Handle speech timeouts, permission denial, recognition mismatch, language switching, and noisy-room failure with visible text/touch fallback.
-- Benchmark real Gujarati, Hindi, and English utterances with appropriate consent. Provider language support is not proof of acceptable clinical or operational accuracy.
+- Sarvam AI is the target provider for Gujarati (`gu-IN`), Hindi (`hi-IN`), and Indian English (`en-IN`) STT/TTS; integration and real-world language quality are unverified. The current prototype still uses Azure Speech code. Provider language claims or mocked tests are not proof of acceptable recognition or synthesis quality.
+- Treat provider quotas, free credits, and model free tiers as finite and changeable. Define throttling, explicit quota-exhaustion errors, and text/human fallback; do not retry indefinitely or assume free service.
 - The current prototype's emergency behavior is an always-visible `tel:112` action plus instructions to go to reception or the nearest staffed desk; recognized high-signal emergency phrases return the same guidance. This is not a hospital dispatch, staff alert, or verified hospital-specific escalation integration. A real monitored human response path is still required before a pilot.
-- Public voice endpoints have payload-size limits but no application-level rate limiting. Add tested abuse controls and operational monitoring before external exposure.
+- Public voice endpoints have payload-size limits but no application-level rate limiting. Add tested abuse controls and operational monitoring before external exposure. Keep all speech/LLM credentials backend-only and never place them in browser bundles or public environment variables.
 
 ## Audit, logging, and incident readiness
 

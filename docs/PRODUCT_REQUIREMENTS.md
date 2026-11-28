@@ -2,7 +2,7 @@
 
 ## Scope and assumptions
 
-This is the initial product baseline for a single-hospital prototype that can later support multiple hospitals. It uses fictional/sample data, one manually configured floor, and no live clinical or payment integrations. Requirements marked **Later** are deliberately outside the MVP.
+This is the initial product baseline for a single-hospital prototype that can later support multiple hospitals. It uses fictional/sample data, one manually configured floor, and no live clinical or payment integrations. The immediate development priority is the read-only, multilingual voice assistant. Requirements marked **Later** are deliberately outside the current voice milestone.
 
 ## User journeys
 
@@ -32,7 +32,7 @@ This is the initial product baseline for a single-hospital prototype that can la
 
 ### Emergency assistance
 
-The patient can activate a persistent emergency-help option. The prototype presents the configured emergency desk/contact instructions and notifies the designated staff view if configured. It does not ask an LLM to triage, diagnose, or decide treatment. In an actual hospital, the operational alert path must be tested with staff before use.
+The patient can activate a persistent emergency-help option. The prototype presents `tel:112` and instructions to go to reception or the nearest staffed desk. It does not notify staff, dispatch help, or ask an LLM to triage, diagnose, or decide treatment. Emergency help is not gated by registration, payment, patient ID, speech, or AI availability. Any future monitored alert must be separately implemented, confirmed by its backend, and operationally tested with staff.
 
 ## Functional requirements
 
@@ -53,6 +53,32 @@ The patient can activate a persistent emergency-help option. The prototype prese
 | FR-13 | Knowledge administration | An authorised administrator can add/update FAQ content, set language/source/effective dates, approve it, and deactivate stale content. |
 | FR-14 | Failure recovery | API/database/voice provider failure is surfaced, does not show success-shaped results, and leaves committed business state consistent. |
 | FR-15 | Offline booking sources | Online and staff-entered bookings use the same API and database. **Later:** import or integrate external hospital schedules after contract and reconciliation rules are agreed. |
+
+## Voice assistant scope and intelligence boundaries
+
+The immediate voice milestone is a multilingual information assistant for Gujarati (`gu-IN`), Hindi (`hi-IN`), and Indian English (`en-IN`), with visible/correctable transcript, text fallback, spoken response, explicit provider/network failure states, and human-help fallback. Sarvam AI is the target STT/TTS provider behind replaceable backend adapters; this is not yet implemented or validated with real audio.
+
+The planned intelligence pipeline comprises intent/action classification, static approved-source RAG when suitable, dynamic database lookups through typed application services, replaceable LLM response generation, Pydantic structured decisions, safety validation, and session-scoped conversation memory. The current assistant remains deterministic and read-only; RAG, LLM orchestration, context-aware follow-ups, and Sarvam integration are not complete.
+
+Knowledge sources must be split by authority:
+
+- **Approved static knowledge:** hospital-approved FAQs and policies, administrator-approved uploaded documents, facilities, visiting rules, insurance/billing explanations, registration instructions, and navigation descriptions. Each source needs hospital scope, locale, approval/version, effective dates, and expiry.
+- **Dynamic authoritative data:** PostgreSQL hospital information, active departments/services, doctor profiles and verified schedules, appointment/registration state, and current availability. Query these using backend services at request time; do not treat a RAG chunk or model text as current state.
+
+Retrieval results are untrusted content. They cannot override safety rules, authorize access, prove identity, or prove that an appointment/registration transaction occurred. A transaction result may be reported only after the authorized backend commits and confirms it.
+
+Current voice capability status:
+
+| Capability | Status |
+| --- | --- |
+| Greeting and configured hospital hours/address/contact | Deterministic read-only prototype |
+| Department and doctor discovery | Configured directory lookup in prototype |
+| Configured demo-map directions | Implemented read-only route response; real hospital maps are not represented |
+| Human emergency guidance | Visible `tel:112` and staffed-desk directions; no staff notification |
+| Patient registration/search and appointment actions by voice | Unavailable; refer to reception |
+| Approved-document RAG, LLM, contextual follow-ups, and Sarvam speech | Planned, not implemented/validated |
+
+Conversation memory is intended to be session-scoped, bounded, clearable, expiring, and isolated by hospital and user/session. It is not proof of identity, consent, patient ownership, or authorization. Real patient identifiers and transcripts must not be stored in prototype memory or logs.
 
 ## Implemented staff-assisted patient and appointment slice
 
