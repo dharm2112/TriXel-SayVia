@@ -482,3 +482,47 @@ class VoiceSessionCreateResponse(BaseModel):
     expires_at: datetime
     idle_timeout_seconds: int
     max_turns: int
+
+
+class KnowledgeDocumentCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    locale: AssistantLanguage
+    source_label: str = Field(min_length=1, max_length=120)
+    raw_text: str = Field(min_length=1, max_length=50000)
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+
+    @field_validator("title", "source_label", "raw_text")
+    @classmethod
+    def reject_blank_knowledge_fields(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Field cannot be blank.")
+        return normalized
+
+
+class KnowledgeDocumentApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+
+
+class KnowledgeDocumentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    document_id: UUID
+    hospital_id: UUID
+    title: str
+    locale: AssistantLanguage
+    source_label: str
+    version: int
+    status: Literal["draft", "approved", "revoked", "superseded"]
+    content_checksum: str
+    effective_from: datetime | None = None
+    effective_to: datetime | None = None
+    created_at: datetime
+    approved_at: datetime | None = None
+    revoked_at: datetime | None = None
