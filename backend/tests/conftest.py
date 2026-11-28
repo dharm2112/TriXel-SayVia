@@ -65,6 +65,7 @@ class _APIClient:
         path: str,
         json: dict[str, object] | None = None,
         *,
+        content: bytes | None = None,
         headers: dict[str, str] | None = None,
         cookies: dict[str, str] | None = None,
     ) -> httpx.Response:
@@ -75,7 +76,7 @@ class _APIClient:
                 base_url="http://testserver",
                 cookies=cookies,
             ) as client:
-                return await client.post(path, json=json, headers=headers)
+                return await client.post(path, json=json, content=content, headers=headers)
 
         return asyncio.run(send_request())
 

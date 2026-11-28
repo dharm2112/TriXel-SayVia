@@ -1,8 +1,9 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_HOSPITAL_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -32,6 +33,8 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = Field(default=480, gt=0, le=1440)
     frontend_origin: str = "http://localhost:3000"
     staff_frontend_url: str = "http://localhost:3000/staff"
+    azure_speech_key: SecretStr | None = None
+    azure_speech_endpoint: str | None = None
 
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":
@@ -62,6 +65,29 @@ class Settings(BaseSettings):
             or not self.staff_frontend_url.startswith("https://")
         ):
             raise ValueError("Production OIDC and staff frontend URLs must use HTTPS.")
+        has_speech_key = bool(
+            self.azure_speech_key and self.azure_speech_key.get_secret_value().strip()
+        )
+        has_speech_endpoint = bool(
+            self.azure_speech_endpoint and self.azure_speech_endpoint.strip()
+        )
+        if has_speech_key != has_speech_endpoint:
+            raise ValueError("Configure both AZURE_SPEECH_KEY and AZURE_SPEECH_ENDPOINT.")
+        if has_speech_endpoint:
+            endpoint = urlsplit(self.azure_speech_endpoint)
+            if (
+                endpoint.scheme != "https"
+                or not endpoint.hostname
+                or not endpoint.hostname.endswith(".cognitiveservices.azure.com")
+                or endpoint.username is not None
+                or endpoint.password is not None
+                or endpoint.path not in {"", "/"}
+                or endpoint.query
+                or endpoint.fragment
+            ):
+                raise ValueError(
+                    "AZURE_SPEECH_ENDPOINT must be an HTTPS Azure Cognitive Services resource endpoint."
+                )
         return self
 
 

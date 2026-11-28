@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VoiceCare | Hospital Information",
-  description: "Fictional hospital information for the VoiceCare prototype.",
+  title: "VoiceCare | Hospital Assistance",
+  description: "Voice and text access to configured fictional hospital information.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

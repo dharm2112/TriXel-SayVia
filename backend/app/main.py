@@ -11,6 +11,7 @@ from app.api.routes import (
     navigation,
     patients,
     staff,
+    voice,
 )
 from app.config import get_settings
 
@@ -45,3 +46,4 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(staff.router, prefix="/api/v1")
 app.include_router(patients.router, prefix="/api/v1")
 app.include_router(appointments.router, prefix="/api/v1")
+app.include_router(voice.router, prefix="/api/v1")

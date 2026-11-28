@@ -45,7 +45,9 @@ export default async function Home() {
     <main className="page-shell">
       <section className="hospital-card" aria-labelledby="hospital-name">
         <p className="eyebrow">VoiceCare · Hospital information</p>
-        <p className="staff-back-link"><Link href="/staff">Staff login</Link></p>
+        <p className="staff-back-link">
+          <Link href="/assistant">Talk to VoiceCare</Link> · <Link href="/staff">Staff login</Link>
+        </p>
         <h1 id="hospital-name">{hospital.name}</h1>
         <p className="intro">
           Welcome. This information is from the hospital&apos;s configured profile.

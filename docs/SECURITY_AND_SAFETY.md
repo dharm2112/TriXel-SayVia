@@ -22,6 +22,8 @@ This document is an engineering baseline, not a legal opinion, security certific
 - Do not collect identity documents, payment data, medical history, diagnoses, or prescription/lab data.
 - Do not retain raw microphone audio by default. Keep transcripts out of application logs and audit metadata unless a separately approved, minimized, consented test process requires them.
 - Publish a concise notice before using microphone or sending content to an external speech/LLM provider.
+- The initial `/assistant` prototype requires acknowledgment before microphone recording. Browser audio and generated response text are sent to the configured Azure Speech resource; VoiceCare holds recordings only in browser/API request memory and does not store audio or transcripts. Azure service processing, retention, region, and contract terms are not yet reviewed for real patient data.
+- The current voice assistant is deterministic and read-only. It can return configured hospital hours/address/contact data, departments, and doctor directory entries only. Patient registration/search and appointment actions are refused and routed to reception; no patient identity is established in a public voice session.
 
 ### Before real data
 
@@ -67,6 +69,8 @@ This document is an engineering baseline, not a legal opinion, security certific
 - Minimize prompts and redact identifiers. Configure provider retention/training settings only after contract and privacy review.
 - Handle speech timeouts, permission denial, recognition mismatch, language switching, and noisy-room failure with visible text/touch fallback.
 - Benchmark real Gujarati, Hindi, and English utterances with appropriate consent. Provider language support is not proof of acceptable clinical or operational accuracy.
+- The current prototype's emergency behavior is an always-visible `tel:112` action plus instructions to go to reception or the nearest staffed desk; recognized high-signal emergency phrases return the same guidance. This is not a hospital dispatch, staff alert, or verified hospital-specific escalation integration. A real monitored human response path is still required before a pilot.
+- Public voice endpoints have payload-size limits but no application-level rate limiting. Add tested abuse controls and operational monitoring before external exposure.
 
 ## Audit, logging, and incident readiness
 

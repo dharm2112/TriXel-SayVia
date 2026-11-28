@@ -25,9 +25,10 @@ flowchart LR
   Patient --> Web
   Staff --> Web
   Web --> API
-  Web -. voice audio .-> Speech
   API --> Auth
   API --> DB
+  API --> Speech
+  Speech --> Azure[Azure Speech]
   DB --- Vector
   API --> LLM
   LLM --> Vector
@@ -38,7 +39,7 @@ flowchart LR
   API -. future adapter .-> HIS
 ```
 
-The drawing is logical rather than a deployment commitment. Choose whether voice traffic passes through the browser or a backend relay only after security, provider credentials, recording/retention, and region constraints are reviewed. Keep secrets out of browser bundles.
+The drawing is logical rather than a deployment commitment. In the current prototype, the browser records only after explicit notice/acknowledgment, converts the recording to a short WAV payload, and sends it to the API. The API relays it to Azure Speech using a server-side key; the browser never receives provider credentials. Raw audio and transcripts are not persisted by VoiceCare. Provider data handling and retention still require review.
 
 ## Application modules
 
@@ -51,7 +52,7 @@ The drawing is logical rather than a deployment commitment. Choose whether voice
 | Appointments | Booking, cancellation, status transitions | Database constraints and domain rules own booking state; no AI-generated booking state |
 | Queue | Check-in, walk-ins, operational status, estimates | Clinical prioritization is outside automated rules |
 | Knowledge | Approved documents, chunks, source/effective date, retrieval | Tenant and approval filters apply before context reaches a model |
-| Conversation orchestration | Locale, turns, intents, confirmation state, safe action selection | LLM returns typed suggestions; domain services authorize/execute |
+| Conversation orchestration | Locale, turns, deterministic intents, safe action selection | Current prototype allows only public read-only hospital/directory queries; patient actions are disabled |
 | Navigation | Floor map nodes, edges, accessibility attributes, route output | No route outside configured map graph |
 | Audit and privacy | Audit records, consent and retention metadata | Avoid raw audio/transcript in audit event payloads |
 | Integrations | Speech, LLM, email/SMS, future HIS/ABDM adapters | Provider outage must not change authoritative state |
@@ -59,15 +60,14 @@ The drawing is logical rather than a deployment commitment. Choose whether voice
 
 ## Request and action flow
 
-1. Web client sends user input with a locale and interaction/session identifier.
-2. Speech adapter may transcribe speech; UI displays the transcript for correction/confirmation.
-3. Orchestrator classifies the request and retrieves only approved tenant-scoped knowledge or verified API data.
-4. For an action, the model may return a schema-validated intent such as `search_slots` or `request_booking_confirmation`; it cannot execute SQL or call arbitrary URLs.
-5. A domain service re-checks actor, tenant, authorization, input, current availability, and idempotency.
-6. Writes occur in a database transaction with constraints. Confirmation is returned only after commit.
-7. UI gives a clear result and, where appropriate, speech synthesis reads it aloud without broadcasting protected data.
+1. Web client captures a user-selected language and a short recording; text input remains available.
+2. The API calls the Azure Speech adapter. The UI displays the transcript and allows correction before sending it to the conversation endpoint.
+3. Deterministic intent handling selects from allow-listed read actions and queries only the configured hospital's active public records.
+4. The assistant never accesses patient/appointment endpoints, writes data, executes SQL from user/model text, or calls arbitrary URLs.
+5. The UI displays the verified response and can request Azure Speech synthesis for that response.
+6. Emergency phrases return immediate human-help instructions; a persistent UI path calls `112` or directs the user to reception. No staff alert is sent by this prototype.
 
-The LLM is optional. Deterministic API flows for booking, queue updates, and emergency help remain usable if it is unavailable.
+No LLM is configured in this first slice. Patient and appointment operations remain staff-only until a patient identity and consent model is designed and reviewed.
 
 ## Staff identity and authorization
 

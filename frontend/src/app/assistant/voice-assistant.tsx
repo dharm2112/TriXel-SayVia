@@ -1,0 +1,605 @@
+"use client";
+
+import { type FormEvent, useEffect, useRef, useState } from "react";
+
+import {
+  AssistantReplySchema,
+  convertRecordingToWav,
+  VoiceLanguageSchema,
+  VOICE_LANGUAGES,
+  type AssistantReply,
+  type VoiceLanguage,
+} from "@/lib/voice";
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+const MAX_RECORDING_MS = 15_000;
+
+const COPY: Record<
+  VoiceLanguage,
+  {
+    title: string;
+    intro: string;
+    language: string;
+    start: string;
+    stop: string;
+    recording: string;
+    processing: string;
+    question: string;
+    placeholder: string;
+    send: string;
+    clear: string;
+    voiceNotice: string;
+    consent: string;
+    emergencyTitle: string;
+    emergencyText: string;
+    emergencyCall: string;
+    play: string;
+    replay: string;
+    mute: string;
+    unmute: string;
+    consentRequired: string;
+    noMicrophone: string;
+    recordingError: string;
+    emptyTranscript: string;
+    textOnly: string;
+  }
+> = {
+  "en-IN": {
+    title: "Talk to VoiceCare",
+    intro: "Ask about configured hospital hours, departments, doctors, or contact details.",
+    language: "Choose your language",
+    start: "Start listening",
+    stop: "Stop and transcribe",
+    recording: "Listening. Speak clearly, then stop the recording.",
+    processing: "Transcribing audio…",
+    question: "Your question",
+    placeholder: "Type a question if you prefer not to speak.",
+    send: "Send question",
+    clear: "End this session and clear conversation",
+    voiceNotice:
+      "Prototype notice: microphone audio and spoken response text are sent to Azure Speech. VoiceCare does not retain the audio. Do not speak patient names, contact details, or medical information.",
+    consent: "I understand and agree to send this recording to Azure Speech for transcription.",
+    emergencyTitle: "Need urgent human help?",
+    emergencyText:
+      "This prototype cannot contact hospital staff. Do not wait for the assistant. Call 112 or go to reception / the nearest staffed desk now.",
+    emergencyCall: "Call 112",
+    play: "Play response",
+    replay: "Replay",
+    mute: "Mute",
+    unmute: "Unmute",
+    consentRequired: "Please acknowledge the audio notice before starting the microphone.",
+    noMicrophone: "Microphone recording is unavailable here. Use the text box below.",
+    recordingError: "Could not record audio. Check microphone permission or use text input.",
+    emptyTranscript: "No clear speech was recognized. Please try again or type your question.",
+    textOnly: "Text is available below. Spoken playback could not be generated.",
+  },
+  "hi-IN": {
+    title: "VoiceCare से बात करें",
+    intro: "दर्ज किए गए अस्पताल के समय, विभाग, डॉक्टर या संपर्क जानकारी पूछें।",
+    language: "अपनी भाषा चुनें",
+    start: "सुनना शुरू करें",
+    stop: "रोकें और लिखित रूप में बदलें",
+    recording: "सुन रहा है। स्पष्ट बोलें, फिर रिकॉर्डिंग रोकें।",
+    processing: "ऑडियो को लिखित रूप में बदला जा रहा है…",
+    question: "आपका सवाल",
+    placeholder: "यदि बोलना नहीं चाहते, तो सवाल लिखें।",
+    send: "सवाल भेजें",
+    clear: "सत्र समाप्त करें और बातचीत मिटाएँ",
+    voiceNotice:
+      "प्रोटोटाइप सूचना: माइक्रोफ़ोन की रिकॉर्डिंग और बोले जाने वाले जवाब का टेक्स्ट Azure Speech को भेजा जाता है। VoiceCare ऑडियो सहेजता नहीं है। मरीज का नाम, संपर्क या चिकित्सकीय जानकारी न बोलें।",
+    consent: "मैं समझता/समझती हूँ और रिकॉर्डिंग Azure Speech को भेजने के लिए सहमत हूँ।",
+    emergencyTitle: "तत्काल मानवीय सहायता चाहिए?",
+    emergencyText:
+      "यह प्रोटोटाइप अस्पताल कर्मचारियों से संपर्क नहीं कर सकता। सहायक की प्रतीक्षा न करें। अभी 112 पर कॉल करें या रिसेप्शन / निकटतम कर्मचारी वाले डेस्क पर जाएँ।",
+    emergencyCall: "112 पर कॉल करें",
+    play: "जवाब सुनें",
+    replay: "फिर सुनें",
+    mute: "आवाज़ बंद करें",
+    unmute: "आवाज़ चालू करें",
+    consentRequired: "माइक्रोफ़ोन शुरू करने से पहले ऑडियो सूचना स्वीकार करें।",
+    noMicrophone: "यहाँ माइक्रोफ़ोन उपलब्ध नहीं है। नीचे टेक्स्ट का उपयोग करें।",
+    recordingError: "ऑडियो रिकॉर्ड नहीं हुआ। माइक्रोफ़ोन अनुमति जाँचें या टेक्स्ट लिखें।",
+    emptyTranscript: "स्पष्ट आवाज़ नहीं पहचानी गई। फिर कोशिश करें या सवाल लिखें।",
+    textOnly: "जवाब नीचे उपलब्ध है। आवाज़ तैयार नहीं हो सकी।",
+  },
+  "gu-IN": {
+    title: "VoiceCare સાથે વાત કરો",
+    intro: "દર્જ કરેલા હોસ્પિટલના સમય, વિભાગો, ડૉક્ટરો અથવા સંપર્કની માહિતી પૂછો.",
+    language: "તમારી ભાષા પસંદ કરો",
+    start: "સાંભળવાનું શરૂ કરો",
+    stop: "રોકો અને લખાણમાં ફેરવો",
+    recording: "સાંભળી રહ્યું છે. સ્પષ્ટ બોલો, પછી રેકોર્ડિંગ રોકો.",
+    processing: "ઑડિયો લખાણમાં ફેરવાઈ રહ્યો છે…",
+    question: "તમારો પ્રશ્ન",
+    placeholder: "જો બોલવું ન હોય તો અહીં પ્રશ્ન લખો.",
+    send: "પ્રશ્ન મોકલો",
+    clear: "સત્ર સમાપ્ત કરો અને વાતચીત સાફ કરો",
+    voiceNotice:
+      "પ્રોટોટાઇપ સૂચના: માઇક્રોફોનનું રેકોર્ડિંગ અને બોલાયેલા જવાબનો લખાણ Azure Speech ને મોકલાય છે. VoiceCare ઑડિયો સાચવતું નથી. દર્દીનું નામ, સંપર્ક અથવા તબીબી માહિતી ન બોલો.",
+    consent: "હું સમજું છું અને રેકોર્ડિંગ Azure Speech ને મોકલવા સંમત છું.",
+    emergencyTitle: "તાત્કાલિક માનવીય મદદ જોઈએ છે?",
+    emergencyText:
+      "આ પ્રોટોટાઇપ હોસ્પિટલના કર્મચારીઓનો સંપર્ક કરી શકતું નથી. સહાયકની રાહ ન જુઓ. હમણાં 112 પર કૉલ કરો અથવા રિસેપ્શન / નજીકના સ્ટાફવાળા ડેસ્ક પર જાઓ.",
+    emergencyCall: "112 પર કૉલ કરો",
+    play: "જવાબ સાંભળો",
+    replay: "ફરી સાંભળો",
+    mute: "અવાજ બંધ કરો",
+    unmute: "અવાજ ચાલુ કરો",
+    consentRequired: "માઇક્રોફોન શરૂ કરતાં પહેલાં ઑડિયો સૂચના સ્વીકારો.",
+    noMicrophone: "અહીં માઇક્રોફોન રેકોર્ડિંગ ઉપલબ્ધ નથી. નીચે લખાણનો ઉપયોગ કરો.",
+    recordingError: "ઑડિયો રેકોર્ડ થઈ શક્યો નથી. માઇક્રોફોનની પરવાનગી તપાસો અથવા લખાણ વાપરો.",
+    emptyTranscript: "સ્પષ્ટ અવાજ ઓળખાયો નથી. ફરી પ્રયાસ કરો અથવા પ્રશ્ન લખો.",
+    textOnly: "જવાબ નીચે ઉપલબ્ધ છે. બોલાયેલ જવાબ તૈયાર થઈ શક્યો નથી.",
+  },
+};
+
+type ConversationEntry = {
+  id: string;
+  speaker: "You" | "VoiceCare";
+  text: string;
+};
+
+function errorMessage(body: unknown, fallback: string): string {
+  if (typeof body !== "object" || body === null || !("detail" in body)) return fallback;
+  const { detail } = body;
+  if (typeof detail === "object" && detail !== null && "message" in detail) {
+    const { message } = detail;
+    if (typeof message === "string") return message;
+  }
+  return fallback;
+}
+
+export function VoiceAssistant() {
+  const [language, setLanguage] = useState<VoiceLanguage>("en-IN");
+  const [transcript, setTranscript] = useState("");
+  const [question, setQuestion] = useState("");
+  const [conversation, setConversation] = useState<ConversationEntry[]>([]);
+  const [reply, setReply] = useState<AssistantReply | null>(null);
+  const [isListening, setIsListening] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [hasConsent, setHasConsent] = useState(false);
+  const [hasAudio, setHasAudio] = useState(false);
+  const [status, setStatus] = useState("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const discardRecordingRef = useRef(false);
+  const recordingGenerationRef = useRef(0);
+  const sessionGenerationRef = useRef(0);
+  const transcriptionAbortRef = useRef<AbortController | null>(null);
+  const audioRequestAbortRef = useRef<AbortController | null>(null);
+  const copy = COPY[language];
+
+  useEffect(
+    () => () => {
+      discardRecordingRef.current = true;
+      recordingGenerationRef.current += 1;
+      sessionGenerationRef.current += 1;
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      transcriptionAbortRef.current?.abort();
+      audioRequestAbortRef.current?.abort();
+      recorderRef.current?.stop();
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const previousLanguage = document.documentElement.lang;
+    document.documentElement.lang = language;
+    return () => {
+      document.documentElement.lang = previousLanguage;
+    };
+  }, [language]);
+
+  async function startRecording() {
+    setStatus("");
+    if (!hasConsent) {
+      setStatus(copy.consentRequired);
+      return;
+    }
+    if (
+      !window.isSecureContext ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setStatus(copy.noMicrophone);
+      return;
+    }
+    if (!API_BASE_URL) {
+      setStatus("The voice assistant API is not configured.");
+      return;
+    }
+
+    const recordingGeneration = ++recordingGenerationRef.current;
+    discardRecordingRef.current = false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recordingGeneration !== recordingGenerationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+        discardRecordingRef.current = true;
+        chunksRef.current = [];
+        setStatus(copy.recordingError);
+        setIsListening(false);
+        setIsProcessing(false);
+        stopStream();
+      };
+      recorder.onstop = () => {
+        if (
+          discardRecordingRef.current ||
+          recordingGeneration !== recordingGenerationRef.current
+        ) {
+          chunksRef.current = [];
+          if (recordingGeneration === recordingGenerationRef.current) stopStream();
+          return;
+        }
+        setIsListening(false);
+        setIsProcessing(true);
+        void transcribeRecording(recorder.mimeType, recordingGeneration);
+      };
+      recorder.start();
+      setIsListening(true);
+      timeoutRef.current = setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, MAX_RECORDING_MS);
+    } catch {
+      if (recordingGeneration === recordingGenerationRef.current) {
+        setStatus(copy.recordingError);
+        setIsListening(false);
+        stopStream();
+      }
+    }
+  }
+
+  function stopRecording() {
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+  }
+
+  function stopStream() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }
+
+  async function transcribeRecording(mimeType: string, recordingGeneration: number) {
+    const abortController = new AbortController();
+    transcriptionAbortRef.current = abortController;
+    try {
+      const recording = new Blob(chunksRef.current, { type: mimeType });
+      chunksRef.current = [];
+      stopStream();
+      if (recordingGeneration !== recordingGenerationRef.current) return;
+      if (!recording.size) {
+        setStatus(copy.emptyTranscript);
+        return;
+      }
+      const wav = await convertRecordingToWav(recording);
+      if (recordingGeneration !== recordingGenerationRef.current) return;
+      const response = await fetch(
+        `${API_BASE_URL}/api/v1/voice/transcribe?language=${encodeURIComponent(language)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "audio/wav" },
+          body: wav,
+          signal: abortController.signal,
+        },
+      );
+      const body: unknown = await response.json();
+      if (recordingGeneration !== recordingGenerationRef.current) return;
+      if (!response.ok) {
+        setStatus(errorMessage(body, copy.recordingError));
+        return;
+      }
+      if (
+        typeof body !== "object" ||
+        body === null ||
+        !("text" in body) ||
+        typeof body.text !== "string" ||
+        !body.text.trim()
+      ) {
+        setStatus(copy.emptyTranscript);
+        return;
+      }
+      setTranscript(body.text);
+      setQuestion(body.text);
+      setStatus("");
+    } catch {
+      if (recordingGeneration === recordingGenerationRef.current) {
+        setStatus(copy.recordingError);
+      }
+    } finally {
+      if (transcriptionAbortRef.current === abortController) {
+        transcriptionAbortRef.current = null;
+      }
+      if (recordingGeneration === recordingGenerationRef.current) {
+        setIsProcessing(false);
+        stopStream();
+      }
+    }
+  }
+
+  async function sendQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const submittedQuestion = question.trim();
+    if (!submittedQuestion) {
+      setStatus(copy.emptyTranscript);
+      return;
+    }
+    if (!API_BASE_URL) {
+      setStatus("The assistant API is not configured.");
+      return;
+    }
+
+    setIsSending(true);
+    const sessionGeneration = sessionGenerationRef.current;
+    setStatus("");
+    setReply(null);
+    setConversation((items) => [
+      ...items,
+      { id: crypto.randomUUID(), speaker: "You", text: submittedQuestion },
+    ]);
+    setQuestion("");
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/voice/respond`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: submittedQuestion, language }),
+      });
+      const body: unknown = await response.json();
+      if (sessionGeneration !== sessionGenerationRef.current) return;
+      if (!response.ok) {
+        setStatus(errorMessage(body, "The assistant could not answer. Please try again."));
+        return;
+      }
+      const result = AssistantReplySchema.safeParse(body);
+      if (!result.success) {
+        setStatus("The assistant returned an invalid response. Please ask reception for help.");
+        return;
+      }
+      setReply(result.data);
+      setConversation((items) => [
+        ...items,
+        { id: crypto.randomUUID(), speaker: "VoiceCare", text: result.data.text },
+      ]);
+    } catch {
+      if (sessionGeneration === sessionGenerationRef.current) {
+        setStatus("The assistant service is unavailable. Please try again or ask reception.");
+      }
+    } finally {
+      if (sessionGeneration === sessionGenerationRef.current) setIsSending(false);
+    }
+  }
+
+  async function playResponse() {
+    if (!reply || !API_BASE_URL || isMuted) return;
+    const sessionGeneration = sessionGenerationRef.current;
+    const abortController = new AbortController();
+    audioRequestAbortRef.current?.abort();
+    audioRequestAbortRef.current = abortController;
+    setIsSynthesizing(true);
+    setStatus("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/voice/synthesize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: reply.text, language: reply.language }),
+        signal: abortController.signal,
+      });
+      if (sessionGeneration !== sessionGenerationRef.current) return;
+      if (!response.ok) {
+        const body: unknown = await response.json();
+        setStatus(errorMessage(body, copy.textOnly));
+        return;
+      }
+      const audioUrl = URL.createObjectURL(await response.blob());
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = audioUrl;
+      const audio = new Audio(audioUrl);
+      audio.muted = isMuted;
+      audioRef.current = audio;
+      setHasAudio(true);
+      await audio.play();
+    } catch {
+      if (sessionGeneration === sessionGenerationRef.current) setStatus(copy.textOnly);
+    } finally {
+      if (audioRequestAbortRef.current === abortController) {
+        audioRequestAbortRef.current = null;
+      }
+      if (sessionGeneration === sessionGenerationRef.current) setIsSynthesizing(false);
+    }
+  }
+
+  async function replayResponse() {
+    if (!audioRef.current || isMuted) return;
+    try {
+      audioRef.current.currentTime = 0;
+      await audioRef.current.play();
+    } catch {
+      setStatus(copy.textOnly);
+    }
+  }
+
+  function toggleMute() {
+    const muted = !isMuted;
+    setIsMuted(muted);
+    if (audioRef.current) audioRef.current.muted = muted;
+  }
+
+  function clearSession() {
+    discardRecordingRef.current = true;
+    recordingGenerationRef.current += 1;
+    sessionGenerationRef.current += 1;
+    transcriptionAbortRef.current?.abort();
+    transcriptionAbortRef.current = null;
+    audioRequestAbortRef.current?.abort();
+    audioRequestAbortRef.current = null;
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    stopStream();
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+    chunksRef.current = [];
+    audioRef.current?.pause();
+    audioRef.current = null;
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
+    setHasAudio(false);
+    setTranscript("");
+    setQuestion("");
+    setConversation([]);
+    setReply(null);
+    setHasConsent(false);
+    setIsListening(false);
+    setIsProcessing(false);
+    setIsSending(false);
+    setIsSynthesizing(false);
+    setStatus("");
+  }
+
+  return (
+    <section className="hospital-card voice-card" aria-labelledby="voice-title">
+      <p className="eyebrow">VoiceCare · Patient information</p>
+      <h1 id="voice-title">{copy.title}</h1>
+      <p className="intro">{copy.intro}</p>
+
+      <div className="voice-notice" role="note">{copy.voiceNotice}</div>
+      <label className="voice-consent">
+        <input
+          type="checkbox"
+          checked={hasConsent}
+          onChange={(event) => setHasConsent(event.target.checked)}
+        />
+        <span>{copy.consent}</span>
+      </label>
+
+      <label className="voice-language">
+        {copy.language}
+        <select
+          value={language}
+          onChange={(event) => {
+            const selectedLanguage = VoiceLanguageSchema.safeParse(event.target.value);
+            if (selectedLanguage.success) setLanguage(selectedLanguage.data);
+          }}
+        >
+          {VOICE_LANGUAGES.map((item) => (
+            <option key={item.value} value={item.value}>{item.label}</option>
+          ))}
+        </select>
+      </label>
+
+      <div className={`voice-indicator${isListening ? " is-listening" : ""}`} aria-live="polite">
+        <span className="voice-pulse" aria-hidden="true" />
+        <span>
+          {isListening ? copy.recording : isProcessing ? copy.processing : "Voice and text are available."}
+        </span>
+      </div>
+      <div className="voice-actions">
+        <button type="button" onClick={() => void startRecording()} disabled={isListening || isProcessing}>
+          {copy.start}
+        </button>
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={stopRecording}
+          disabled={!isListening}
+        >
+          {copy.stop}
+        </button>
+      </div>
+
+      {transcript && (
+        <label className="voice-question">
+          Recognized speech (edit before sending)
+          <textarea value={transcript} onChange={(event) => {
+            setTranscript(event.target.value);
+            setQuestion(event.target.value);
+          }} rows={3} />
+        </label>
+      )}
+
+      <form className="voice-form" onSubmit={(event) => void sendQuestion(event)}>
+        <label htmlFor="voice-question">{copy.question}</label>
+        <textarea
+          id="voice-question"
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          placeholder={copy.placeholder}
+          rows={3}
+          maxLength={500}
+        />
+        <button type="submit" disabled={isSending || isProcessing || isListening || !question.trim()}>
+          {isSending ? "Sending…" : copy.send}
+        </button>
+      </form>
+
+      {status && <p className="status-message" role="status">{status}</p>}
+
+      {reply && (
+        <section
+          className={`voice-reply${reply.kind === "human_help" ? " emergency-reply" : ""}`}
+          aria-live="polite"
+          role={reply.kind === "human_help" ? "alert" : undefined}
+        >
+          <h2>{reply.kind === "human_help" ? copy.emergencyTitle : "VoiceCare response"}</h2>
+          <p>{reply.text}</p>
+          <div className="voice-actions">
+            <button type="button" onClick={() => void playResponse()} disabled={isMuted || isSynthesizing}>
+              {copy.play}
+            </button>
+            <button className="secondary-button" type="button" onClick={() => void replayResponse()} disabled={!hasAudio || isMuted}>
+              {copy.replay}
+            </button>
+            <button className="secondary-button" type="button" onClick={toggleMute}>
+              {isMuted ? copy.unmute : copy.mute}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {conversation.length > 0 && (
+        <section className="voice-history" aria-labelledby="voice-history-title">
+          <h2 id="voice-history-title">Conversation in this session</h2>
+          <ol>
+            {conversation.map((entry) => (
+              <li key={entry.id}>
+                <strong>{entry.speaker}</strong>
+                <p>{entry.text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      <aside className="emergency-panel" aria-labelledby="emergency-title">
+        <h2 id="emergency-title">{copy.emergencyTitle}</h2>
+        <p>{copy.emergencyText}</p>
+        <div className="voice-actions">
+          <a className="emergency-call" href="tel:112">{copy.emergencyCall}</a>
+        </div>
+      </aside>
+
+      <button className="secondary-button voice-clear" type="button" onClick={clearSession}>
+        {copy.clear}
+      </button>
+    </section>
+  );
+}

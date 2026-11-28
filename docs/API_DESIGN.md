@@ -25,6 +25,9 @@
 | `GET /doctors` | Search configured doctors/specialties | Patient/staff |
 | `GET /navigation/locations` | List active configured locations for the selected hospital | Patient/staff |
 | `POST /navigation/routes` | Find a configured shortest path, optionally restricting to accessible edges | Patient/staff |
+| `POST /voice/transcribe?language=gu-IN\|hi-IN\|en-IN` | Transcribe WAV audio (maximum 2 MiB) using the configured Azure Speech resource | Public prototype; requires server-side speech credentials |
+| `POST /voice/respond` | Return a deterministic verified-information response or human-help referral | Public prototype; read-only, configured hospital only |
+| `POST /voice/synthesize` | Return an MP3 spoken response from text and a selected locale | Public prototype; requires server-side speech credentials |
 | `GET /auth/oidc/login` | Start the configured OIDC authorization-code flow | Public redirect |
 | `GET /auth/oidc/callback` | Validate OIDC response, resolve a pre-provisioned issuer/subject, and issue a local session | OIDC callback |
 | `POST /auth/dev-login` | Start a fictional local administrator session | Development only; hidden outside local development |
@@ -73,6 +76,8 @@
 | Emergency staff | `staff:access`, `emergency:manage` |
 
 Patient registration/search/profile/update and the staff appointment endpoints listed above are implemented. Doctors do not yet receive these patient/appointment permissions: staff identities are not mapped to individual doctor records, so granting hospital-wide patient visibility would be unsafe. Clinical, laboratory, pharmacy, emergency, and hospital-settings endpoints are not implemented. Existing directory and navigation endpoints remain public and return only configured fictional information.
+
+The voice endpoints are a separate public prototype surface. `/voice/respond` accepts at most 500 characters and returns only configured hospital hours, address/contact details, department listings, or doctor directory information. It does not expose a caller-selected `hospital_id`; queries use the configured hospital. Requests for patient registration/search, appointments, or medical advice are referred to staff and do not call protected endpoints. The UI's emergency path is a direct `tel:112` link with instructions to go to reception; it does not dispatch an alert. These public speech endpoints do not yet have application-level rate limiting and must not be exposed as a production service without abuse controls.
 
 ### Patient and appointment behavior
 
@@ -128,15 +133,18 @@ Only provide `doctor_name` and appointment details to the authorized requester, 
 
 ## Conversation/action contract
 
-The conversation endpoint may return a discriminated response such as:
+The current `POST /voice/respond` endpoint returns a validated response:
 
-- `answer`: verified answer, source identifiers, locale.
-- `clarification_required`: concise clarification prompt.
-- `confirmation_required`: typed action summary, expiry, and confirmation token.
-- `human_help`: safe fallback instructions.
-- `unavailable`: explicit dependency/service failure.
+- `answer`: configured public information, a source code, and selected locale.
+- `staff_assistance`: explicit patient/appointment workflow or medical-advice handoff.
+- `human_help`: emergency instructions and a visible phone/reception path.
+- `unavailable`: configured hospital information is missing.
 
-The LLM can propose only enumerated intents such as `search_doctors`, `search_slots`, `request_booking_confirmation`, and `find_route`. It cannot provide SQL, arbitrary tool names, URLs, role changes, or a final success result for a transaction. The API executes a confirmed action through the same domain services as the staff UI.
+The initial intent handler is deterministic; it is not an LLM. Its allow-listed actions are read-only and use the configured hospital context. It cannot register patients, search patient records, book/cancel appointments, or report a write as successful. A future model must remain a typed intent proposer and must not access the database or bypass backend authorization.
+
+`POST /voice/transcribe?language=<locale>` accepts `audio/wav` or `audio/x-wav`, streams at most 2 MiB into memory, and returns `{ "text": "...", "language": "gu-IN" }`. The frontend produces mono 16 kHz PCM WAV and caps a recording at 15 seconds. The API sends audio to Azure Speech's fast-transcription REST endpoint using the selected locale; it returns stable sanitized errors and does not persist audio/transcripts.
+
+`POST /voice/synthesize` accepts `{ "text": "...", "language": "gu-IN" }` and returns `audio/mpeg`. Locale-to-voice names are selected on the server. Provider keys/endpoints are backend-only environment settings. Both speech endpoints return `503` when Azure Speech is unconfigured or unavailable. The endpoint and voice availability must be verified for the chosen resource before manual testing.
 
 The current directory, location, and route endpoints return only configured fictional prototype data. The route request accepts origin/destination UUIDs and an optional accessible-only flag; it never creates a route from free-form or model-generated locations.
 

@@ -25,9 +25,9 @@ The assistant may understand a request and propose an approved action. Applicati
 | Hospital administrator | Configure hospital information, staff access, schedules, and operational views |
 | Emergency personnel | A direct, separate path to authorised clinical staff; never an AI triage flow |
 
-## MVP proposal
+## MVP direction
 
-The first demonstrable product should include:
+The broader product direction includes:
 
 1. A patient kiosk/tablet interface with language selection, voice and touch input, visible transcript, and human-help fallback.
 2. FAQ and facility answers grounded only in administrator-approved, fictional/sample hospital content.
@@ -59,10 +59,10 @@ Use a modular monolith with:
 - **Authoritative store:** PostgreSQL; use transactions, constraints, and row-level tenant scoping. Add `pgvector` only for the grounded FAQ/document retrieval module.
 - **Background work:** Redis-backed worker for reminders and retryable integration jobs; no business transaction relies on a browser task or in-process background callback.
 - **Identity:** OIDC-compatible identity provider; staff roles and hospital membership are enforced by the API. Select the operational provider during deployment design.
-- **Voice:** Provider adapter for speech recognition and synthesis. Azure Speech is a prototype candidate because its current language table lists `gu-IN`, `hi-IN`, and `en-IN`; benchmark real users and confirm supported features, voice quality, and region availability before a pilot.
-- **LLM/RAG:** A provider adapter with schema-constrained, allow-listed actions. Retrieval is limited to approved, tenant-scoped documents and verified operational data. No unrestricted SQL or general-purpose tool execution.
+- **Voice:** Azure Speech is selected for the initial prototype adapter. Its published support tables list `gu-IN`, `hi-IN`, and `en-IN` for relevant speech features; this is not proof of quality, endpoint availability, or production suitability. Real-recording evaluation remains required.
+- **Conversation:** The initial assistant uses deterministic, allow-listed read actions for existing hospital data. No LLM, FAQ/RAG, patient transaction, or model-driven tool execution is enabled.
 - **Maps:** SVG/JSON floor plans and a small graph-routing module for the first manually mapped floor; no indoor positioning in MVP.
-- **Packaging/operations:** Docker Compose for local development; production deployment target selected after data-residency, contractual, backup, and hospital-network review.
+- **Packaging/operations:** Native local dependencies for current development; Docker/containerization is out of this stage and remains a separate future infrastructure decision. Production deployment target is undecided.
 
 This keeps early development understandable and testable without splitting the product into microservices. Extract a module only when scale, isolation, team ownership, or a required integration justifies the cost.
 
@@ -80,7 +80,7 @@ This keeps early development understandable and testable without splitting the p
 
 ## Project status and approval gate
 
-The product owner approved the overall stack and modular-monolith direction on 2026-11-27. The repository is moving through the Phase 1 foundation; detailed workflow scope and role permissions still require review before patient-facing transactional features. These documents and the prototype are not a deployed system or a compliance assessment.
+The product owner approved the overall stack and modular-monolith direction and approved the initial voice slice: Azure Speech behind a provider adapter, deterministic conversation/action handling, and public read-only hospital information/navigation. The `/assistant` prototype supports text input and has microphone/transcription/speech-generation adapters, but requires local Azure configuration and has not been tested with real recordings. Supported languages are selected manually; speech quality and automatic language detection are not verified. Patient/appointment actions remain staff-only because there is no patient identity flow. Emergency assistance displays a `tel:112` path and directions to reception but does not send an alert. PostgreSQL integration and live OIDC-provider verification remain pending. These documents and the prototype are not a deployed system or compliance assessment.
 
 ## Related documents
 

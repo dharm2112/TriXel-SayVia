@@ -1,6 +1,7 @@
 import re
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -414,3 +415,54 @@ class AppointmentResponse(BaseModel):
     ends_at: datetime
     status: AppointmentStatus
     created_at: datetime
+
+
+class AssistantLanguage(StrEnum):
+    GUJARATI = "gu-IN"
+    HINDI = "hi-IN"
+    ENGLISH_INDIA = "en-IN"
+
+
+AssistantTurnKind = Literal["answer", "human_help", "staff_assistance", "unavailable"]
+
+
+class VoiceTranscriptionResponse(BaseModel):
+    text: str = Field(max_length=500)
+    language: AssistantLanguage
+
+
+class AssistantTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=500)
+    language: AssistantLanguage
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Question cannot be blank.")
+        return normalized
+
+
+class AssistantTurnResponse(BaseModel):
+    kind: AssistantTurnKind
+    text: str
+    language: AssistantLanguage
+    source: str | None = None
+
+
+class VoiceSynthesisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=1000)
+    language: AssistantLanguage
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_speech_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Speech text cannot be blank.")
+        return normalized

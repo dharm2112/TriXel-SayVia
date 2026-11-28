@@ -423,6 +423,164 @@ h1 {
   margin-top: 2rem;
 }
 
+.voice-card {
+  max-width: 56rem;
+}
+
+.voice-notice,
+.voice-consent,
+.voice-indicator,
+.voice-reply,
+.emergency-panel {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid #d5e5e2;
+  border-radius: 0.75rem;
+  line-height: 1.5;
+}
+
+.voice-notice {
+  background: #f0f7ff;
+  color: #234e70;
+}
+
+.voice-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.voice-consent input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.1rem;
+}
+
+.voice-language,
+.voice-question,
+.voice-form {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  font-weight: 700;
+}
+
+.voice-language select,
+.voice-question textarea,
+.voice-form textarea {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.7rem;
+  border: 1px solid #9dbbb6;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: #173b3a;
+  font: inherit;
+}
+
+.voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.voice-actions button,
+.voice-form button,
+.emergency-call {
+  display: inline-flex;
+  min-height: 2.8rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem 1rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: #14796f;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.voice-actions button:disabled,
+.voice-form button:disabled {
+  background: #779894;
+  cursor: not-allowed;
+}
+
+.voice-indicator {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: #fafffe;
+}
+
+.voice-pulse {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 50%;
+  background: #779894;
+}
+
+.voice-indicator.is-listening .voice-pulse {
+  background: #b42318;
+  box-shadow: 0 0 0 0.35rem rgb(180 35 24 / 15%);
+  animation: voice-pulse 1.2s ease-out infinite;
+}
+
+.voice-reply h2,
+.emergency-panel h2,
+.voice-history h2 {
+  margin-top: 0;
+}
+
+.voice-reply p,
+.emergency-panel p {
+  line-height: 1.6;
+}
+
+.voice-history {
+  margin-top: 1.5rem;
+}
+
+.voice-history ol {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.voice-history li {
+  padding: 1rem;
+  border: 1px solid #d5e5e2;
+  border-radius: 0.75rem;
+}
+
+.voice-history p {
+  margin: 0.4rem 0 0;
+}
+
+.emergency-panel,
+.emergency-reply {
+  border-color: #b42318;
+  background: #fff4f2;
+  color: #5c1812;
+}
+
+.emergency-call {
+  background: #b42318;
+}
+
+.voice-clear {
+  margin-top: 1.5rem;
+}
+
+@keyframes voice-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(180 35 24 / 30%); }
+  100% { box-shadow: 0 0 0 0.75rem rgb(180 35 24 / 0%); }
+}
+
 @media (min-width: 40rem) {
   .hospital-details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
