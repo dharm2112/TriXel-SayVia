@@ -1,0 +1,504 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Clock,
+  MapPin,
+  ShieldCheck,
+} from "lucide-react";
+import { type Doctor } from "@/lib/directory";
+import { TRANSLATIONS } from "@/lib/i18n";
+import { getMockSlots } from "@/lib/mock-data";
+import { animatePageEntrance } from "@/lib/motion";
+import { type AppointmentSlot } from "@/lib/staff-contracts";
+import { type VoiceLanguage } from "@/lib/voice";
+
+interface AppointmentBookingFlowProps {
+  doctors: Doctor[];
+  initialDoctor?: Doctor | null;
+  language: VoiceLanguage;
+  onBack: () => void;
+  onNavigateToClinic?: (locationName: string) => void;
+}
+
+type BookingStep = "doctor" | "date" | "time" | "patient" | "review" | "confirmed";
+
+export function AppointmentBookingFlow({
+  doctors,
+  initialDoctor,
+  language,
+  onBack,
+  onNavigateToClinic,
+}: AppointmentBookingFlowProps) {
+  const t = TRANSLATIONS[language];
+  const stepContainerRef = useRef<HTMLDivElement>(null);
+
+  const [step, setStep] = useState<BookingStep>(initialDoctor ? "date" : "doctor");
+  const [selectedDoctor, setSelectedDoctor] = useState<Doctor | null>(initialDoctor ?? null);
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    const today = new Date();
+    today.setDate(today.getDate() + 1);
+    return today.toISOString().split("T")[0];
+  });
+  const [selectedSlot, setSelectedSlot] = useState<AppointmentSlot | null>(null);
+
+  // Patient Info
+  const [patientName, setPatientName] = useState("");
+  const [dob, setDob] = useState("1988-06-15");
+  const [gender, setGender] = useState("female");
+  const [mobile, setMobile] = useState("9876543210");
+
+  // State after booking
+  const [bookingRef, setBookingRef] = useState<string>("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasConflict, setHasConflict] = useState(false);
+
+  useEffect(() => {
+    if (stepContainerRef.current) {
+      animatePageEntrance(stepContainerRef.current);
+    }
+  }, [step]);
+
+  // Available dates for selection (next 5 days)
+  const availableDates = Array.from({ length: 5 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() + i + 1);
+    return {
+      iso: d.toISOString().split("T")[0],
+      dayName: d.toLocaleDateString("en-IN", { weekday: "short" }),
+      formatted: d.toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+    };
+  });
+
+  const slots = selectedDoctor ? getMockSlots(selectedDoctor.doctor_id, selectedDate) : [];
+
+  const handleConfirmBooking = () => {
+    setIsSubmitting(true);
+    setHasConflict(false);
+
+    // Simulated API call with safety validation
+    setTimeout(() => {
+      setIsSubmitting(false);
+      const randomCode = `VC-${Math.floor(1000 + Math.random() * 9000)}`;
+      setBookingRef(randomCode);
+      setStep("confirmed");
+    }, 700);
+  };
+
+  const simulateConflict = () => {
+    setHasConflict(true);
+  };
+
+  return (
+    <section className="space-y-6 animate-in fade-in duration-200">
+      {/* Top Breadcrumb & Step Progress */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
+        <div>
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-2 text-sm font-bold text-teal-800 hover:text-teal-950 mb-2 transition-colors py-1.5 px-3 -ml-2 rounded-xl hover:bg-teal-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t.backToHome}</span>
+          </button>
+          <h1 className="text-3xl font-black text-slate-900 tracking-tight">{t.bookingTitle}</h1>
+          <p className="text-base text-slate-600 mt-1">{t.bookingSubtitle}</p>
+        </div>
+
+        {/* Step Indicator */}
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 overflow-x-auto pb-1">
+          <span className={`px-2.5 py-1 rounded-md ${step === "doctor" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+            {t.stepDoctor}
+          </span>
+          <span>›</span>
+          <span className={`px-2.5 py-1 rounded-md ${step === "date" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+            {t.stepDate}
+          </span>
+          <span>›</span>
+          <span className={`px-2.5 py-1 rounded-md ${step === "time" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+            {t.stepTime}
+          </span>
+          <span>›</span>
+          <span className={`px-2.5 py-1 rounded-md ${step === "patient" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+            {t.stepPatient}
+          </span>
+          <span>›</span>
+          <span className={`px-2.5 py-1 rounded-md ${step === "review" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+            {t.stepReview}
+          </span>
+        </div>
+      </div>
+
+      <div ref={stepContainerRef}>
+        {/* STEP 1: SELECT DOCTOR */}
+        {step === "doctor" && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold text-slate-900">{t.selectDoctorPrompt}</h2>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {doctors.map((doc) => (
+                <button
+                  key={doc.doctor_id}
+                  onClick={() => {
+                    setSelectedDoctor(doc);
+                    setStep("date");
+                  }}
+                  className={`text-left p-5 rounded-2xl border transition-all min-h-[110px] ${
+                    selectedDoctor?.doctor_id === doc.doctor_id
+                      ? "border-teal-700 bg-teal-50/70 shadow-sm"
+                      : "border-slate-200 bg-white hover:border-teal-300"
+                  }`}
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-teal-700">
+                    {doc.department_name}
+                  </span>
+                  <h3 className="text-lg font-bold text-slate-900 mt-1">{doc.display_name}</h3>
+                  <p className="text-sm text-slate-600 mt-1">{doc.specialty}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2: SELECT DATE */}
+        {step === "date" && selectedDoctor && (
+          <div className="space-y-6">
+            <div className="p-4 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-teal-800 uppercase tracking-wider">Selected Doctor</span>
+                <p className="text-lg font-bold text-teal-950">{selectedDoctor.display_name} ({selectedDoctor.specialty})</p>
+              </div>
+              <button
+                onClick={() => setStep("doctor")}
+                className="text-xs font-bold text-teal-800 underline px-2 py-1"
+              >
+                Change
+              </button>
+            </div>
+
+            <h2 className="text-xl font-bold text-slate-900">{t.selectDatePrompt}</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {availableDates.map((d) => {
+                const active = selectedDate === d.iso;
+                return (
+                  <button
+                    key={d.iso}
+                    onClick={() => {
+                      setSelectedDate(d.iso);
+                      setStep("time");
+                    }}
+                    className={`flex flex-col items-center justify-center p-4 rounded-2xl border text-center transition-all min-h-[90px] ${
+                      active
+                        ? "bg-teal-800 text-white border-teal-800 shadow-md scale-102"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-teal-300"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold uppercase">{d.dayName}</span>
+                    <span className="text-xl font-black mt-1">{d.formatted}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: SELECT TIME SLOT */}
+        {step === "time" && selectedDoctor && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <p className="text-sm font-semibold text-slate-600">
+                  Doctor: <strong className="text-slate-900">{selectedDoctor.display_name}</strong> · Date:{" "}
+                  <strong className="text-slate-900">{selectedDate}</strong>
+                </p>
+              </div>
+              <button onClick={() => setStep("date")} className="text-xs font-bold text-teal-800 underline">
+                Change Date
+              </button>
+            </div>
+
+            {hasConflict ? (
+              <div className="p-6 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-4">
+                <div className="flex items-center gap-3 text-rose-900 font-bold text-xl">
+                  <AlertCircle className="w-6 h-6 text-rose-600" />
+                  <span>{t.slotUnavailableTitle}</span>
+                </div>
+                <p className="text-slate-700 font-medium">{t.slotUnavailableMsg}</p>
+                <button
+                  onClick={() => setHasConflict(false)}
+                  className="py-3 px-5 rounded-xl bg-rose-700 text-white font-bold hover:bg-rose-800 transition-colors"
+                >
+                  {t.pickAlternativeSlot}
+                </button>
+              </div>
+            ) : (
+              <>
+                <h2 className="text-xl font-bold text-slate-900">{t.selectSlotPrompt}</h2>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {slots.map((slot) => {
+                    const timeLabel = new Date(slot.starts_at).toLocaleTimeString("en-IN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: true,
+                      timeZone: "UTC",
+                    });
+                    const active = selectedSlot?.slot_id === slot.slot_id;
+
+                    return (
+                      <button
+                        key={slot.slot_id}
+                        onClick={() => {
+                          setSelectedSlot(slot);
+                          setStep("patient");
+                        }}
+                        className={`p-4 rounded-xl border text-center font-bold text-base sm:text-lg transition-all min-h-[64px] flex items-center justify-center gap-2.5 ${
+                          active
+                            ? "bg-teal-800 text-white border-teal-800 shadow-md"
+                            : "bg-white text-slate-800 border-slate-200 hover:border-teal-400 hover:bg-teal-50/40"
+                        }`}
+                      >
+                        <Clock className="w-4 h-4 text-teal-600" />
+                        <span>{timeLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Demo Conflict Simulator Button */}
+                <div className="pt-4 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={simulateConflict}
+                    className="text-xs font-semibold text-slate-400 hover:text-slate-600 underline"
+                  >
+                    [Demo Test: Simulate 409 Concurrent Slot Conflict]
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* STEP 4: PATIENT DETAILS */}
+        {step === "patient" && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!patientName.trim()) return;
+              setStep("review");
+            }}
+            className="space-y-6 max-w-2xl bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs"
+          >
+            <h2 className="text-2xl font-bold text-slate-900">{t.patientDetailsTitle}</h2>
+            <p className="text-sm text-slate-500 font-medium">
+              For this hospital prototype, enter fictional patient contact information.
+            </p>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1">{t.fullNameLabel} *</label>
+                <input
+                  type="text"
+                  required
+                  value={patientName}
+                  onChange={(e) => setPatientName(e.target.value)}
+                  placeholder="e.g. Ramesh Chandra Shah"
+                  className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
+                />
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1">{t.dobLabel}</label>
+                  <input
+                    type="date"
+                    value={dob}
+                    onChange={(e) => setDob(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1">{t.genderLabel}</label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
+                  >
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                    <option value="other">Other</option>
+                    <option value="prefer_not_to_say">Prefer not to say</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-700 mb-1">{t.mobileLabel} *</label>
+                <input
+                  type="tel"
+                  required
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 pt-4">
+              <button
+                type="button"
+                onClick={() => setStep("time")}
+                className="py-3.5 px-6 rounded-xl border border-slate-300 font-bold text-slate-700 hover:bg-slate-50 min-h-[52px]"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-3.5 px-6 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-base sm:text-lg shadow-xs min-h-[52px] flex items-center justify-center gap-2"
+              >
+                <span>Continue to Review</span>
+                <ArrowRight className="w-5 h-5" />
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* STEP 5: REVIEW & CONFIRM */}
+        {step === "review" && selectedDoctor && selectedSlot && (
+          <div className="space-y-6 max-w-2xl bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-md">
+            <h2 className="text-2xl font-black text-slate-900">{t.reviewBookingTitle}</h2>
+
+            <div className="space-y-3 p-5 rounded-xl bg-teal-50/60 border border-teal-200/80">
+              <div className="flex justify-between border-b border-teal-200/50 pb-2">
+                <span className="text-sm font-bold text-slate-600">Doctor:</span>
+                <span className="text-base font-bold text-slate-900">{selectedDoctor.display_name}</span>
+              </div>
+              <div className="flex justify-between border-b border-teal-200/50 pb-2">
+                <span className="text-sm font-bold text-slate-600">Specialty:</span>
+                <span className="text-base font-bold text-teal-800">{selectedDoctor.specialty}</span>
+              </div>
+              <div className="flex justify-between border-b border-teal-200/50 pb-2">
+                <span className="text-sm font-bold text-slate-600">Date:</span>
+                <span className="text-base font-bold text-slate-900">{selectedDate}</span>
+              </div>
+              <div className="flex justify-between border-b border-teal-200/50 pb-2">
+                <span className="text-sm font-bold text-slate-600">Time:</span>
+                <span className="text-base font-bold text-slate-900 font-mono">
+                  {new Date(selectedSlot.starts_at).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: true,
+                    timeZone: "UTC",
+                  })}
+                </span>
+              </div>
+              <div className="flex justify-between border-b border-teal-200/50 pb-2">
+                <span className="text-sm font-bold text-slate-600">Patient:</span>
+                <span className="text-base font-bold text-slate-900">{patientName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-sm font-bold text-slate-600">Mobile:</span>
+                <span className="text-base font-bold text-slate-900 font-mono">******{mobile.slice(-4)}</span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-teal-50/60 border border-teal-200 text-xs text-teal-900 font-semibold flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" />
+              <span>Safe Transaction: Slot reservation is committed only upon explicit patient confirmation below.</span>
+            </div>
+
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                onClick={() => setStep("patient")}
+                className="py-4 px-6 rounded-xl border border-slate-300 font-bold text-slate-700 hover:bg-slate-50 min-h-[56px]"
+              >
+                Back
+              </button>
+              <button
+                onClick={handleConfirmBooking}
+                disabled={isSubmitting}
+                className="flex-1 py-4 px-6 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-400 text-white font-black text-lg shadow-md active:scale-[0.99] transition-all min-h-[56px] flex items-center justify-center gap-2"
+              >
+                {isSubmitting ? (
+                  <span>Reserving Slot…</span>
+                ) : (
+                  <>
+                    <Check className="w-5 h-5 stroke-[2.5]" />
+                    <span>{t.confirmBookingBtn}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 6: CONFIRMED */}
+        {step === "confirmed" && selectedDoctor && selectedSlot && (
+          <div className="max-w-2xl bg-white p-8 rounded-3xl border-2 border-emerald-500 shadow-xl space-y-6 text-center animate-in zoom-in-95 duration-200">
+            <div className="w-20 h-20 mx-auto rounded-full bg-emerald-50 border-2 border-emerald-200 flex items-center justify-center text-emerald-700">
+              <Check className="w-10 h-10 stroke-[3]" />
+            </div>
+            <h2 className="text-3xl font-black text-slate-900">{t.confirmationSuccessTitle}</h2>
+
+            <div className="p-6 rounded-2xl bg-emerald-50/70 border border-emerald-200 inline-block text-left w-full space-y-3">
+              <div className="flex justify-between items-center pb-3 border-b border-emerald-200/70">
+                <span className="text-sm font-bold text-emerald-900">{t.bookingRefCode}</span>
+                <span className="text-2xl font-black font-mono tracking-wider text-emerald-900 bg-white px-3 py-1 rounded-lg border border-emerald-200">
+                  {bookingRef}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-sm font-semibold text-slate-600">Physician:</span>
+                <span className="text-sm font-bold text-slate-900">{selectedDoctor.display_name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-sm font-semibold text-slate-600">Time:</span>
+                <span className="text-sm font-bold text-slate-900">
+                  {selectedDate} at{" "}
+                  {new Date(selectedSlot.starts_at).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: true,
+                    timeZone: "UTC",
+                  })}
+                </span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm font-semibold text-slate-600">{t.roomLocationLabel}:</span>
+                <span className="text-sm font-bold text-teal-900 flex items-center gap-1">
+                  <MapPin className="w-4 h-4 text-teal-700" />
+                  <span>Ground Floor, OPD Wing, Room 102</span>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+              {onNavigateToClinic && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToClinic("Cardiology Center (Room 102)")}
+                  className="w-full sm:flex-1 py-4 px-6 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-base shadow-sm transition-all min-h-[56px] flex items-center justify-center gap-2"
+                >
+                  <MapPin className="w-5 h-5" />
+                  <span>{t.directionsToRoom}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onBack}
+                className="w-full sm:w-auto py-4 px-8 rounded-xl border-2 border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-base min-h-[56px]"
+              >
+                {t.doneBtn}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
