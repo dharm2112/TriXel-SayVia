@@ -11,11 +11,15 @@ from app.schemas import (
     AssistantLanguage,
     AssistantTurnRequest,
     AssistantTurnResponse,
+    AssistantTurnResult,
     VoiceSessionCreateRequest,
     VoiceSessionCreateResponse,
     VoiceSynthesisRequest,
     VoiceTranscriptionResponse,
+    VoiceTurnRequest,
 )
+from app.services.llm import LLMProvider, LocalOllamaLLMAdapter
+from app.services.orchestrator import orchestrate_voice_turn
 from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
     AzureSpeechAdapter,
@@ -62,6 +66,12 @@ def get_speech_provider(settings: Settings = Depends(get_settings)) -> SpeechPro
     if settings.speech_provider == "sarvam":
         return SarvamSpeechAdapter(settings)
     return AzureSpeechAdapter(settings)
+
+
+def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
+    if settings.llm_provider == "ollama":
+        return LocalOllamaLLMAdapter(settings)
+    return None
 
 
 @router.post("/sessions", response_model=VoiceSessionCreateResponse, status_code=201)
@@ -234,6 +244,61 @@ def respond(
                 locale=request.language,
             )
         return turn_response
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "HOSPITAL_INFORMATION_UNAVAILABLE",
+                "message": "Verified hospital information is temporarily unavailable.",
+            },
+        ) from exc
+
+
+@router.post("/turns", response_model=AssistantTurnResult)
+async def submit_voice_turn(
+    payload: VoiceTurnRequest,
+    http_request: Request,
+    response: Response,
+    x_voice_session: str | None = Header(default=None, alias="X-Voice-Session"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    llm: LLMProvider | None = Depends(get_llm_provider),
+) -> AssistantTurnResult:
+    response.headers["Cache-Control"] = "no-store"
+    if not is_emergency_text(payload.text):
+        _enforce_voice_rate_limit(http_request, "turns")
+    voice_session = None
+    history: list[dict[str, str]] = []
+    if x_voice_session is not None:
+        try:
+            voice_session = get_active_voice_session(
+                db,
+                token=x_voice_session,
+                hospital_id=settings.hospital_id,
+            )
+            history = list(voice_session.turns or [])
+        except VoiceSessionExpiredOrInvalid as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
+            ) from exc
+    try:
+        result = await orchestrate_voice_turn(
+            text=payload.text,
+            language=payload.language,
+            db=db,
+            settings=settings,
+            history=history,
+            llm_provider=llm,
+        )
+        if voice_session is not None:
+            record_voice_turn(
+                db,
+                session=voice_session,
+                text=payload.text,
+                locale=payload.language,
+            )
+        return result
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,

@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     sarvam_tts_model: str = "bulbul:v4-flash"
     sarvam_tts_speaker: str = "shubh"
     sarvam_tts_output_codec: Literal["wav", "mp3"] = "wav"
+    llm_provider: Literal["deterministic", "ollama"] = "deterministic"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3:4b"
+    llm_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":

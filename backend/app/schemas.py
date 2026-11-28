@@ -4,7 +4,17 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from app.auth.permissions import StaffRole
 
@@ -526,3 +536,144 @@ class KnowledgeDocumentResponse(BaseModel):
     created_at: datetime
     approved_at: datetime | None = None
     revoked_at: datetime | None = None
+
+
+class Intent(StrEnum):
+    GREETING = "greeting"
+    HOSPITAL_INFO = "hospital_info"
+    DEPARTMENT_DISCOVERY = "department_discovery"
+    DOCTOR_DISCOVERY = "doctor_discovery"
+    NAVIGATION = "navigation"
+    PATIENT_WORKFLOW = "patient_workflow"
+    APPOINTMENT_WORKFLOW = "appointment_workflow"
+    MEDICAL_ADVICE = "medical_advice"
+    EMERGENCY = "emergency"
+    HUMAN_ASSISTANCE = "human_assistance"
+    UNKNOWN = "unknown"
+
+
+class ActionClass(StrEnum):
+    NONE = "none"
+    READ_ONLY = "read_only"
+    TRANSACTION = "transaction"
+    HUMAN_HELP = "human_help"
+    UNSUPPORTED = "unsupported"
+
+
+class ActionName(StrEnum):
+    NONE = "none"
+    GET_HOSPITAL_INFO = "get_hospital_info"
+    LIST_DEPARTMENTS = "list_departments"
+    LIST_DOCTORS = "list_doctors"
+    FIND_CONFIGURED_ROUTE = "find_configured_route"
+    REGISTER_PATIENT = "register_patient"
+    LOOK_UP_APPOINTMENT = "look_up_appointment"
+    BOOK_APPOINTMENT = "book_appointment"
+
+
+class SafetyFlag(StrEnum):
+    MEDICAL_ADVICE = "medical_advice"
+    EMERGENCY = "emergency"
+    UNCERTAIN_TRANSCRIPT = "uncertain_transcript"
+    UNGROUNDED = "ungrounded"
+    UNSUPPORTED_ACTION = "unsupported_action"
+
+
+ParameterValue = StrictStr | StrictInt | StrictBool | None
+
+
+class RetrievalPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    required: bool
+    query: str | None = Field(default=None, max_length=500)
+
+
+class LookupPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    required: bool
+    operation: str | None = Field(default=None, max_length=80)
+    parameters: dict[str, ParameterValue] = Field(default_factory=dict)
+
+
+class ActionProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: ActionName
+    parameters: dict[str, ParameterValue] = Field(default_factory=dict)
+
+
+class AssistantDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    detected_language: AssistantLanguage
+    intent: Intent
+    action_class: ActionClass
+    retrieval: RetrievalPlan
+    database_lookup: LookupPlan
+    proposed_action: ActionProposal
+    missing_information: list[str] = Field(default_factory=list, max_length=8)
+    clarification_required: bool
+    confirmation_required: bool
+    response_text: str = Field(min_length=1, max_length=1000)
+    safety_flags: list[SafetyFlag] = Field(default_factory=list)
+    human_escalation_required: bool
+
+    @model_validator(mode="after")
+    def validate_cross_field_invariants(self) -> "AssistantDecision":
+        if self.retrieval.required and not (self.retrieval.query and self.retrieval.query.strip()):
+            raise ValueError("retrieval.query is required when retrieval.required is True.")
+        if self.database_lookup.required and not (
+            self.database_lookup.operation and self.database_lookup.operation.strip()
+        ):
+            raise ValueError(
+                "database_lookup.operation is required when database_lookup.required is True."
+            )
+        if self.proposed_action.name == ActionName.NONE and self.proposed_action.parameters:
+            raise ValueError("proposed_action.parameters must be empty when name is none.")
+        if SafetyFlag.EMERGENCY in self.safety_flags:
+            if not self.human_escalation_required or self.action_class != ActionClass.HUMAN_HELP:
+                raise ValueError(
+                    "Emergency decisions must require human_escalation_required and action_class='human_help'."
+                )
+        if SafetyFlag.MEDICAL_ADVICE in self.safety_flags:
+            if self.action_class in {ActionClass.READ_ONLY, ActionClass.TRANSACTION}:
+                raise ValueError(
+                    "Medical advice decisions cannot use read_only or transaction action_class."
+                )
+        return self
+
+
+class ExecutionStatus(StrEnum):
+    NOT_REQUESTED = "not_requested"
+    AWAITING_CLARIFICATION = "awaiting_clarification"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    REJECTED = "rejected"
+    EXECUTED = "executed"
+    FAILED = "failed"
+
+
+class SourceReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_type: str
+    source_id: str
+    title: str
+    version: str | None = None
+
+
+class VoiceTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=500)
+    language: AssistantLanguage
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_turn_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Question cannot be blank.")
+        return normalized
+
+
+class AssistantTurnResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    decision: AssistantDecision
+    source_references: list[SourceReference] = Field(default_factory=list)
+    execution_status: ExecutionStatus
