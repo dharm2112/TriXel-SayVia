@@ -467,3 +467,18 @@ class VoiceSynthesisRequest(BaseModel):
         if not normalized:
             raise ValueError("Speech text cannot be blank.")
         return normalized
+
+
+class VoiceSessionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: AssistantLanguage
+    consent_acknowledged: bool
+
+
+class VoiceSessionCreateResponse(BaseModel):
+    session_token: str
+    language: AssistantLanguage
+    expires_at: datetime
+    idle_timeout_seconds: int
+    max_turns: int

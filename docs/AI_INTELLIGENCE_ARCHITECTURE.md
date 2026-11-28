@@ -321,6 +321,8 @@ Use consented, non-clinical scripts and multiple speakers on actual phones/table
 8. **Review action capabilities separately:** public read-only actions remain the limit. Patient/appointment voice workflows require patient identity, consent, authorization, idempotency, explicit read-back/confirmation, and transactional verification; do not enable them through this design alone.
 9. **Security/privacy sign-off and pilot decision:** inspect model/provider terms, region, retention, logs, abuse controls, backups, tenant isolation, and operational support. Any paid service or new hosting requires separate owner approval.
 
+For the detailed phased breakdown, exit gates, and module targets, see [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md).
+
 ## Unresolved decisions for owner review
 
 1. Is local Qwen3-4B acceptable for a synthetic developer prototype, knowing it is not yet a Vercel/Render deployment option and local hardware has not been measured?
