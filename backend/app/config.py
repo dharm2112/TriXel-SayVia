@@ -42,9 +42,16 @@ class Settings(BaseSettings):
     sarvam_tts_model: str = "bulbul:v4-flash"
     sarvam_tts_speaker: str = "shubh"
     sarvam_tts_output_codec: Literal["wav", "mp3"] = "wav"
-    llm_provider: Literal["deterministic", "ollama"] = "deterministic"
+    llm_provider: Literal["deterministic", "ollama", "groq", "gemini"] = "deterministic"
+    llm_fallback_provider: Literal["none", "deterministic", "ollama", "groq", "gemini"] = "deterministic"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen3:4b"
+    groq_api_key: SecretStr | None = None
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "qwen/qwen3.8-27b"
+    google_api_key: SecretStr | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_model: str = "gemini-3.8-flash"
     llm_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
     @model_validator(mode="after")
@@ -109,6 +116,22 @@ class Settings(BaseSettings):
             or sarvam_url.fragment
         ):
             raise ValueError("SARVAM_BASE_URL must be an HTTPS URL without credentials or query parameters.")
+        for field_name, raw_url in (
+            ("GROQ_BASE_URL", self.groq_base_url),
+            ("GEMINI_BASE_URL", self.gemini_base_url),
+        ):
+            parsed_url = urlsplit(raw_url)
+            if (
+                parsed_url.scheme != "https"
+                or not parsed_url.hostname
+                or parsed_url.username is not None
+                or parsed_url.password is not None
+                or parsed_url.query
+                or parsed_url.fragment
+            ):
+                raise ValueError(
+                    f"{field_name} must be an HTTPS URL without credentials or query parameters."
+                )
         return self
 
 

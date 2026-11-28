@@ -17,6 +17,8 @@ os.environ["APP_ENV"] = "development"
 os.environ["AUTH_MODE"] = "development"
 os.environ["SESSION_SECRET"] = "voicecare-test-session-secret-not-for-production"
 os.environ["SESSION_COOKIE_SECURE"] = "false"
+os.environ["SPEECH_PROVIDER"] = "azure"
+os.environ["LLM_PROVIDER"] = "deterministic"
 
 from app.auth.sessions import CSRF_COOKIE_NAME, DEVELOPMENT_ISSUER, SESSION_COOKIE_NAME
 from app.db import get_db

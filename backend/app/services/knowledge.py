@@ -1,7 +1,10 @@
-import hashlib
-import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import math
+import re
+import unicodedata
 from uuid import UUID
 
 from sqlalchemy import delete, func, or_, select
@@ -13,7 +16,18 @@ from app.services.audit import record_audit_event
 
 DEFAULT_CHUNK_MAX_CHARS = 1200
 DEFAULT_CHUNK_OVERLAP_CHARS = 150
-_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+# Preserve full Devanagari (\u0900-\u097F) and Gujarati (\u0A80-\u0AFF) words including matras.
+_TOKEN_RE = re.compile(r"[0-9A-Za-z\u0900-\u097F\u0A80-\u0AFF]+", re.UNICODE)
+_STOPWORDS = frozenset(
+    {
+        "a", "an", "and", "are", "about", "at", "be", "can", "do", "does", "for",
+        "from", "how", "i", "in", "is", "it", "me", "my", "of", "on", "or",
+        "please", "tell", "the", "to", "what", "when", "where", "which", "who",
+        "છે", "અને", "નો", "ની", "નું", "ના", "માં", "થી", "પર", "શું", "કેવી", "ક્યાં",
+        "है", "हैं", "का", "की", "के", "में", "से", "को", "और", "क्या", "कहाँ", "कब",
+    }
+)
+MIN_RELEVANCE_SCORE = 0.25
 
 
 class KnowledgeError(Exception):
@@ -277,8 +291,147 @@ def revoke_document(
     return doc
 
 
+def _normalize_text(text: str) -> str:
+    return unicodedata.normalize("NFC", text).strip().casefold()
+
+
+def _stem_token(token: str) -> str:
+    if token.isascii() and len(token) > 4:
+        if token.endswith("ies") and len(token) > 5:
+            return token[:-3] + "y"
+        if token.endswith("ing") and len(token) > 6:
+            return token[:-3]
+        if token.endswith("es") and len(token) > 5:
+            return token[:-2]
+        if token.endswith("s") and not token.endswith("ss"):
+            return token[:-1]
+    return token
+
+
+def _tokenize_list(text: str) -> list[str]:
+    normalized = _normalize_text(text)
+    raw = [tok for tok in _TOKEN_RE.findall(normalized) if len(tok) >= 2]
+    filtered = [_stem_token(tok) for tok in raw if tok not in _STOPWORDS]
+    if filtered:
+        return filtered
+    return [_stem_token(tok) for tok in raw]
+
+
 def _tokenize(text: str) -> set[str]:
-    return {tok.lower() for tok in _TOKEN_RE.findall(text) if len(tok) >= 2}
+    return set(_tokenize_list(text))
+
+
+def _char_trigrams(text: str) -> set[str]:
+    cleaned = re.sub(r"\s+", " ", _normalize_text(text))
+    if len(cleaned) < 3:
+        return {cleaned} if cleaned else set()
+    return {cleaned[i : i + 3] for i in range(len(cleaned) - 2)}
+
+
+def _rank_candidates(
+    rows: list[tuple[KnowledgeChunk, KnowledgeDocument]],
+    *,
+    cleaned_query: str,
+    limit: int,
+) -> list[RetrievedChunk]:
+    query_tokens = _tokenize_list(cleaned_query)
+    query_terms = set(query_tokens)
+    query_trigrams = _char_trigrams(cleaned_query)
+    normalized_query = _normalize_text(cleaned_query)
+    if not query_terms and not query_trigrams:
+        return []
+
+    doc_tokens_list: list[list[str]] = []
+    doc_freq: Counter[str] = Counter()
+    total_len = 0
+    for chunk, doc in rows:
+        combined_tokens = _tokenize_list(
+            f"{doc.title} {doc.title} {chunk.section_anchor or ''} {chunk.text}"
+        )
+        doc_tokens_list.append(combined_tokens)
+        total_len += len(combined_tokens)
+        for term in set(combined_tokens):
+            doc_freq[term] += 1
+
+    num_docs = max(len(rows), 1)
+    avgdl = max(total_len / num_docs, 1.0)
+    k1 = 1.5
+    b = 0.75
+
+    scored: list[RetrievedChunk] = []
+    for (chunk, doc), doc_tokens in zip(rows, doc_tokens_list):
+        tf = Counter(doc_tokens)
+        dl = max(len(doc_tokens), 1)
+        bm25 = 0.0
+        for term in query_terms:
+            freq = tf.get(term, 0)
+            if freq == 0:
+                continue
+            df = doc_freq.get(term, 0)
+            idf = math.log(1.0 + (num_docs - df + 0.5) / (df + 0.5))
+            bm25 += idf * ((freq * (k1 + 1.0)) / (freq + k1 * (1.0 - b + b * (dl / avgdl))))
+
+        title_terms = _tokenize(doc.title)
+        anchor_terms = _tokenize(chunk.section_anchor or "")
+        body_terms = _tokenize(chunk.text)
+        all_terms = title_terms | anchor_terms | body_terms
+
+        overlap_count = len(query_terms & all_terms)
+        title_ratio = len(query_terms & title_terms) / max(len(query_terms), 1)
+        anchor_ratio = len(query_terms & anchor_terms) / max(len(query_terms), 1)
+        body_ratio = len(query_terms & body_terms) / max(len(query_terms), 1)
+
+        candidate_text_norm = _normalize_text(
+            f"{doc.title} {chunk.section_anchor or ''} {chunk.text}"
+        )
+        phrase_bonus = 0.6 if normalized_query and normalized_query in candidate_text_norm else 0.0
+
+        # Character 3-gram overlap handles Indic matra inflections and minor spelling variants.
+        trigram_sim = 0.0
+        if query_trigrams:
+            cand_trigrams = _char_trigrams(f"{doc.title} {chunk.section_anchor or ''} {chunk.text}")
+            if cand_trigrams:
+                trigram_sim = len(query_trigrams & cand_trigrams) / len(query_trigrams)
+
+        if overlap_count == 0 and trigram_sim < 0.28 and phrase_bonus == 0.0:
+            continue
+
+        score = (
+            bm25
+            + (1.6 * title_ratio)
+            + (1.2 * anchor_ratio)
+            + (0.8 * body_ratio)
+            + phrase_bonus
+            + (1.4 * trigram_sim if (overlap_count > 0 or trigram_sim >= 0.28) else 0.0)
+        )
+        if score < MIN_RELEVANCE_SCORE:
+            continue
+
+        scored.append(
+            RetrievedChunk(
+                document_id=doc.document_id,
+                title=doc.title,
+                version=doc.version,
+                source_label=doc.source_label,
+                section_anchor=chunk.section_anchor,
+                text=chunk.text,
+                score=round(score, 6),
+            )
+        )
+
+    scored.sort(key=lambda item: item.score, reverse=True)
+
+    # Diversity pass: prefer up to 2 chunks per document first, then backfill if needed.
+    diverse: list[RetrievedChunk] = []
+    overflow: list[RetrievedChunk] = []
+    per_doc_count: Counter[UUID] = Counter()
+    for item in scored:
+        if per_doc_count[item.document_id] < 2:
+            diverse.append(item)
+            per_doc_count[item.document_id] += 1
+        else:
+            overflow.append(item)
+    return (diverse + overflow)[:limit]
 
 
 def retrieve_approved_chunks(
@@ -312,37 +465,37 @@ def retrieve_approved_chunks(
 
     dialect_name = db.bind.dialect.name if db.bind is not None else ""
     if dialect_name == "postgresql":
-        ts_vector = func.to_tsvector("simple", KnowledgeChunk.text)
-        ts_query = func.websearch_to_tsquery("simple", cleaned_query)
-        rank_expr = func.ts_rank_cd(ts_vector, ts_query)
-        rows = db.execute(
-            select(KnowledgeChunk, KnowledgeDocument, rank_expr.label("score"))
-            .join(
-                KnowledgeDocument,
-                (KnowledgeChunk.hospital_id == KnowledgeDocument.hospital_id)
-                & (KnowledgeChunk.document_id == KnowledgeDocument.document_id),
-            )
-            .where(*base_filters, ts_vector.op("@@")(ts_query))
-            .order_by(rank_expr.desc())
-            .limit(limit)
-        ).all()
-        return [
-            RetrievedChunk(
-                document_id=doc.document_id,
-                title=doc.title,
-                version=doc.version,
-                source_label=doc.source_label,
-                section_anchor=chunk.section_anchor,
-                text=chunk.text,
-                score=float(score),
-            )
-            for chunk, doc, score in rows
-        ]
-
-    # Portable lexical scoring baseline (SQLite / fallback)
-    query_terms = _tokenize(cleaned_query)
-    if not query_terms:
-        return []
+        search_doc = func.concat_ws(
+            " ",
+            KnowledgeDocument.title,
+            func.coalesce(KnowledgeChunk.section_anchor, ""),
+            KnowledgeChunk.text,
+        )
+        ts_vector = func.to_tsvector("simple", search_doc)
+        raw_terms = [tok for tok in _TOKEN_RE.findall(_normalize_text(cleaned_query)) if len(tok) >= 2]
+        or_query = " | ".join(dict.fromkeys(raw_terms[:12]))
+        if or_query:
+            ts_query = func.to_tsquery("simple", or_query)
+            rank_expr = func.ts_rank_cd(ts_vector, ts_query)
+            pg_rows = db.execute(
+                select(KnowledgeChunk, KnowledgeDocument)
+                .join(
+                    KnowledgeDocument,
+                    (KnowledgeChunk.hospital_id == KnowledgeDocument.hospital_id)
+                    & (KnowledgeChunk.document_id == KnowledgeDocument.document_id),
+                )
+                .where(*base_filters, ts_vector.op("@@")(ts_query))
+                .order_by(rank_expr.desc())
+                .limit(max(limit * 4, 20))
+            ).all()
+            if pg_rows:
+                reranked = _rank_candidates(
+                    [(c, d) for c, d in pg_rows],
+                    cleaned_query=cleaned_query,
+                    limit=limit,
+                )
+                if reranked:
+                    return reranked
 
     rows = db.execute(
         select(KnowledgeChunk, KnowledgeDocument)
@@ -353,28 +506,6 @@ def retrieve_approved_chunks(
         )
         .where(*base_filters)
     ).all()
-
-    scored: list[RetrievedChunk] = []
-    lowered_query = cleaned_query.lower()
-    for chunk, doc in rows:
-        chunk_terms = _tokenize(f"{doc.title} {chunk.section_anchor or ''} {chunk.text}")
-        overlap = len(query_terms & chunk_terms)
-        if overlap == 0:
-            continue
-        score = overlap / len(query_terms)
-        if lowered_query in chunk.text.lower():
-            score += 0.5
-        scored.append(
-            RetrievedChunk(
-                document_id=doc.document_id,
-                title=doc.title,
-                version=doc.version,
-                source_label=doc.source_label,
-                section_anchor=chunk.section_anchor,
-                text=chunk.text,
-                score=score,
-            )
-        )
-
-    scored.sort(key=lambda item: item.score, reverse=True)
-    return scored[:limit]
+    if not rows:
+        return []
+    return _rank_candidates([(c, d) for c, d in rows], cleaned_query=cleaned_query, limit=limit)

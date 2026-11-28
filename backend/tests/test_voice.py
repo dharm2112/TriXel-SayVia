@@ -326,3 +326,30 @@ def test_azure_speech_synthesis_uses_locale_voice_and_escapes_text() -> None:
     assert 'xml:lang="hi-IN"' in captured["body"]
     assert "hi-IN-SwaraNeural" in captured["body"]
     assert "A &amp; B" in captured["body"]
+
+
+def test_rate_limiter_prunes_expired_buckets_and_legacy_sessions_are_bounded() -> None:
+    from uuid import uuid4
+
+    from app.services.rate_limit import InMemoryRateLimiter
+    from app.services.voice_assistant import (
+        MAX_CONVERSATION_SESSIONS,
+        _CONVERSATION_TURNS,
+        _remember_turn,
+    )
+
+    limiter = InMemoryRateLimiter(max_requests=2, window_seconds=10, max_buckets=3)
+    assert limiter.check("ip-1", now=0.0) is True
+    assert limiter.check("ip-2", now=0.0) is True
+    assert limiter.check("ip-3", now=0.0) is True
+    # After window expires, checking a 4th key triggers pruning of stale buckets.
+    assert limiter.check("ip-4", now=20.0) is True
+    assert set(limiter._buckets.keys()) == {"ip-4"}
+
+    _CONVERSATION_TURNS.clear()
+    try:
+        for idx in range(MAX_CONVERSATION_SESSIONS + 5):
+            _remember_turn(uuid4(), f"turn {idx}")
+        assert len(_CONVERSATION_TURNS) == MAX_CONVERSATION_SESSIONS
+    finally:
+        _CONVERSATION_TURNS.clear()

@@ -217,3 +217,24 @@ def test_voice_rate_limit_blocks_spam_but_never_emergency(client, db_session) ->
     finally:
         voice_rate_limiter.max_requests = 60
         voice_rate_limiter.reset()
+
+
+def test_turns_endpoint_records_user_and_assistant_history(client, db_session) -> None:
+    seed_demo_data(db_session)
+    created = client.post(
+        "/api/v1/voice/sessions",
+        json={"language": "en-IN", "consent_acknowledged": True},
+    )
+    token = created.json()["session_token"]
+    resp = client.post(
+        "/api/v1/voice/turns",
+        json={"text": "When are you open?", "language": "en-IN"},
+        headers={"X-Voice-Session": token},
+    )
+    assert resp.status_code == 200
+    stored = db_session.scalar(select(VoiceConversationSession))
+    assert stored is not None
+    assert len(stored.turns) == 2
+    assert stored.turns[0]["role"] == "user"
+    assert stored.turns[1]["role"] == "assistant"
+    assert stored.turns[1]["text"] == resp.json()["decision"]["response_text"]

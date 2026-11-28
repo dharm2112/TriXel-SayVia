@@ -18,7 +18,13 @@ from app.schemas import (
     VoiceTranscriptionResponse,
     VoiceTurnRequest,
 )
-from app.services.llm import LLMProvider, LocalOllamaLLMAdapter
+from app.services.llm import (
+    FallbackLLMProvider,
+    GeminiLLMAdapter,
+    GroqLLMAdapter,
+    LLMProvider,
+    LocalOllamaLLMAdapter,
+)
 from app.services.orchestrator import orchestrate_voice_turn
 from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
@@ -39,6 +45,7 @@ from app.services.voice_sessions import (
     clear_voice_session,
     create_voice_session,
     get_active_voice_session,
+    record_voice_exchange,
     record_voice_turn,
 )
 
@@ -68,10 +75,25 @@ def get_speech_provider(settings: Settings = Depends(get_settings)) -> SpeechPro
     return AzureSpeechAdapter(settings)
 
 
-def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
-    if settings.llm_provider == "ollama":
+def _build_single_llm_provider(name: str, settings: Settings) -> LLMProvider | None:
+    if name == "ollama":
         return LocalOllamaLLMAdapter(settings)
+    if name == "groq":
+        return GroqLLMAdapter(settings)
+    if name == "gemini":
+        return GeminiLLMAdapter(settings)
     return None
+
+
+def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
+    primary = _build_single_llm_provider(settings.llm_provider, settings)
+    if primary is None:
+        return None
+    if settings.llm_fallback_provider != settings.llm_provider:
+        fallback = _build_single_llm_provider(settings.llm_fallback_provider, settings)
+        if fallback is not None:
+            return FallbackLLMProvider([primary, fallback])
+    return primary
 
 
 @router.post("/sessions", response_model=VoiceSessionCreateResponse, status_code=201)
@@ -292,10 +314,11 @@ async def submit_voice_turn(
             llm_provider=llm,
         )
         if voice_session is not None:
-            record_voice_turn(
+            record_voice_exchange(
                 db,
                 session=voice_session,
-                text=payload.text,
+                user_text=payload.text,
+                assistant_text=result.decision.response_text,
                 locale=payload.language,
             )
         return result
