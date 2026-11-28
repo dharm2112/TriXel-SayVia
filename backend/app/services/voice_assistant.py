@@ -92,6 +92,10 @@ def _remember_turn(session_id: UUID | None, text: str) -> None:
             del turns[:-MAX_SESSION_TURNS]
 
 
+def is_emergency_text(text: str) -> bool:
+    return _has_any(_normalize(text), EMERGENCY_PHRASES)
+
+
 def respond_to_turn(
     text: str,
     language: AssistantLanguage,

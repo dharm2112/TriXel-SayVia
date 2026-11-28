@@ -39,7 +39,7 @@ Stages 1-5 form the proposed product MVP. Stage 0 is the approval gate. Use only
 
 ## Current execution order
 
-The current approved priority is the voice-first MVP. OIDC provider selection, advanced FAQ/RAG, queue management, pharmacy, laboratory, billing, and other unrelated modules are not part of this milestone.
+The current approved priority is the voice-first MVP. OIDC provider selection, advanced FAQ/RAG, queue management, pharmacy, laboratory, billing, and other unrelated modules are not part of this milestone. See [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) for the phased next-stage execution plan after owner sign-off.
 
 ## Voice MVP implementation status
 

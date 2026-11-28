@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -11,23 +11,113 @@ from app.schemas import (
     AssistantLanguage,
     AssistantTurnRequest,
     AssistantTurnResponse,
+    VoiceSessionCreateRequest,
+    VoiceSessionCreateResponse,
     VoiceSynthesisRequest,
     VoiceTranscriptionResponse,
 )
+from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
     AzureSpeechAdapter,
     SpeechProvider,
     SpeechProviderError,
     SpeechServiceNotConfigured,
 )
-from app.services.voice_assistant import clear_conversation, respond_to_turn
+from app.services.voice_assistant import clear_conversation, is_emergency_text, respond_to_turn
+from app.services.voice_sessions import (
+    IDLE_TTL,
+    MAX_SESSION_TURNS,
+    VoiceSessionConsentRequired,
+    VoiceSessionExpiredOrInvalid,
+    clear_voice_session,
+    create_voice_session,
+    get_active_voice_session,
+    record_voice_turn,
+)
 
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 router = APIRouter(prefix="/voice", tags=["voice"])
 
 
+def _client_rate_key(request: Request, bucket: str) -> str:
+    host = request.client.host if request.client else "unknown"
+    return f"voice:{bucket}:{host}"
+
+
+def _enforce_voice_rate_limit(request: Request, bucket: str) -> None:
+    if not voice_rate_limiter.check(_client_rate_key(request, bucket)):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "VOICE_RATE_LIMITED",
+                "message": "Too many voice requests. Please wait a moment and try again.",
+            },
+        )
+
+
 def get_speech_provider(settings: Settings = Depends(get_settings)) -> SpeechProvider:
     return AzureSpeechAdapter(settings)
+
+
+@router.post("/sessions", response_model=VoiceSessionCreateResponse, status_code=201)
+def start_voice_session(
+    payload: VoiceSessionCreateRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceSessionCreateResponse:
+    response.headers["Cache-Control"] = "no-store"
+    _enforce_voice_rate_limit(request, "sessions")
+    try:
+        session, token = create_voice_session(
+            db,
+            hospital_id=settings.hospital_id,
+            locale=payload.language,
+            consent_acknowledged=payload.consent_acknowledged,
+        )
+    except VoiceSessionConsentRequired as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "CONSENT_REQUIRED", "message": "Consent is required before starting a voice session."},
+        ) from exc
+    return VoiceSessionCreateResponse(
+        session_token=token,
+        language=AssistantLanguage(session.locale),
+        expires_at=session.expires_at,
+        idle_timeout_seconds=int(IDLE_TTL.total_seconds()),
+        max_turns=MAX_SESSION_TURNS,
+    )
+
+
+@router.delete("/sessions/current", status_code=204)
+def clear_current_voice_session(
+    request: Request,
+    x_voice_session: str | None = Header(default=None, alias="X-Voice-Session"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    _enforce_voice_rate_limit(request, "sessions")
+    if not x_voice_session:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "SESSION_EXPIRED", "message": "Voice session is missing or expired."},
+        )
+    try:
+        clear_voice_session(
+            db,
+            token=x_voice_session,
+            hospital_id=settings.hospital_id,
+        )
+    except VoiceSessionExpiredOrInvalid as exc:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
+        ) from exc
+    return Response(
+        status_code=204,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/transcribe", response_model=VoiceTranscriptionResponse)
@@ -35,9 +125,25 @@ async def transcribe_audio(
     request: Request,
     language: AssistantLanguage,
     response: Response,
+    x_voice_session: str | None = Header(default=None, alias="X-Voice-Session"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     speech: SpeechProvider = Depends(get_speech_provider),
 ) -> VoiceTranscriptionResponse:
     response.headers["Cache-Control"] = "no-store"
+    _enforce_voice_rate_limit(request, "transcribe")
+    if x_voice_session is not None:
+        try:
+            get_active_voice_session(
+                db,
+                token=x_voice_session,
+                hospital_id=settings.hospital_id,
+            )
+        except VoiceSessionExpiredOrInvalid as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
+            ) from exc
     content_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].lower()
     if content_type not in {"audio/wav", "audio/x-wav"}:
         raise HTTPException(
@@ -75,19 +181,44 @@ async def transcribe_audio(
 @router.post("/respond", response_model=AssistantTurnResponse)
 def respond(
     request: AssistantTurnRequest,
+    http_request: Request,
     response: Response,
+    x_voice_session: str | None = Header(default=None, alias="X-Voice-Session"),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AssistantTurnResponse:
     response.headers["Cache-Control"] = "no-store"
+    if not is_emergency_text(request.text):
+        _enforce_voice_rate_limit(http_request, "respond")
+    voice_session = None
+    if x_voice_session is not None:
+        try:
+            voice_session = get_active_voice_session(
+                db,
+                token=x_voice_session,
+                hospital_id=settings.hospital_id,
+            )
+        except VoiceSessionExpiredOrInvalid as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
+            ) from exc
     try:
-        return respond_to_turn(
+        turn_response = respond_to_turn(
             request.text,
             request.language,
             db,
             settings,
             session_id=request.session_id,
         )
+        if voice_session is not None:
+            record_voice_turn(
+                db,
+                session=voice_session,
+                text=request.text,
+                locale=request.language,
+            )
+        return turn_response
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,
@@ -110,8 +241,10 @@ def end_conversation_session(session_id: UUID) -> Response:
 @router.post("/synthesize")
 async def synthesize_speech(
     request: VoiceSynthesisRequest,
+    http_request: Request,
     speech: SpeechProvider = Depends(get_speech_provider),
 ) -> Response:
+    _enforce_voice_rate_limit(http_request, "synthesize")
     try:
         audio = await speech.synthesize(request.text, request.language)
     except SpeechServiceNotConfigured as exc:
