@@ -42,6 +42,24 @@ TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False, expire_on_com
 
 
 class _APIClient:
+    def delete(
+        self,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        async def send_request() -> httpx.Response:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url="http://testserver",
+                cookies=cookies,
+            ) as client:
+                return await client.delete(path, headers=headers)
+
+        return asyncio.run(send_request())
+
     def get(
         self,
         path: str,

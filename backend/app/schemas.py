@@ -436,6 +436,7 @@ class AssistantTurnRequest(BaseModel):
 
     text: str = Field(min_length=1, max_length=500)
     language: AssistantLanguage
+    session_id: UUID | None = None
 
     @field_validator("text")
     @classmethod

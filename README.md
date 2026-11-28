@@ -1,15 +1,15 @@
 # VoiceCare
 
-VoiceCare is a proposed multilingual, voice-first hospital assistance and operations platform for patients and hospital teams in India. It is designed to make routine hospital information and workflows easier to access while keeping staff in control of clinical and consequential decisions.
+VoiceCare is a multilingual, voice-first hospital assistance and operations prototype for patients and hospital teams in India. It is designed to make verified hospital information and workflows easier to access while keeping staff in control of consequential decisions.
 
 ## Project status
 
-The prototype serves fictional hospital, department, and doctor information, computes routes from a configured one-floor demo map, and includes staff identity/RBAC, hospital-scoped patient registration/search/profile updates, and appointment booking/cancellation/status workflows. Appointment slots are explicitly fictional demo schedules. The initial patient voice slice is available at `/assistant`: it supports typed questions and an optional Azure Speech recording/synthesis adapter, with deterministic answers from configured hospital and directory data. Patient and appointment actions are deliberately not available from this public assistant. The Azure provider requires local configuration; real microphone, voice quality, regional availability, and Gujarati/Hindi/Indian-English recognition have not been verified. Emergency help offers a `tel:112` action and directions to reception, but does not notify hospital staff. Backend tests use SQLite; PostgreSQL is not installed or running in the current environment, so PostgreSQL migrations and integration tests remain pending. Docker was not installed or changed. A live OIDC provider handshake is pending. Use fictional patient data only; the prototype is not for clinical use.
+The prototype serves fictional hospital, department, and doctor information, computes routes from a configured one-floor demo map, and includes staff identity/RBAC, hospital-scoped patient workflows, and appointment booking/cancellation/status workflows. Appointment slots are fictional demo schedules. The `/assistant` voice/text slice currently uses deterministic intents and an Azure Speech adapter; this is the existing implementation, not the selected provider for the next milestone. The approved direction is to replace the speech provider with a backend-only Sarvam AI adapter for STT and TTS, subject to account setup, available credits, limits, and real-device language testing. No real Gujarati, Hindi, or Indian English speech-quality evaluation has been completed. RAG and an LLM are not implemented. Voice patient/appointment transactions are deliberately unavailable. Emergency help offers a `tel:112` action and directions to reception; it does not notify hospital staff. PostgreSQL 17 migrations, seed, model check, and the opt-in PostgreSQL integration test were verified locally; this does not certify production concurrency or operations. A live OIDC provider handshake is pending. Use fictional patient data only; the prototype is not for clinical use.
 
 ## Product direction
 
 - Gujarati, Hindi, and English patient kiosk experience with voice, touch, transcript confirmation, and human-help fallback.
-- Verified hospital FAQ and facility information.
+- Hospital-approved knowledge and FAQs (planned; not yet implemented).
 - Doctor discovery, transactional appointment booking, reception check-in, and walk-in queue.
 - One manually configured indoor map.
 - Staff authentication, role/tenant checks, and audit events.
@@ -17,7 +17,7 @@ The prototype serves fictional hospital, department, and doctor information, com
 
 ## Technology direction
 
-Next.js/React/TypeScript frontend, Python/FastAPI modular API, PostgreSQL with optional `pgvector`, and OIDC identity. Use native PostgreSQL; containerization remains a separate future infrastructure task. Azure Speech is selected for the initial prototype adapter, subject to real-user, region, privacy, and cost evaluation. Conversation understanding is currently deterministic and allow-listed; no LLM or RAG provider is configured. See [technology decisions](./docs/TECHNOLOGY_DECISIONS.md).
+Next.js/React/TypeScript (Tailwind CSS is the target UI styling choice) on Vercel, Python/FastAPI/Pydantic on Render, and PostgreSQL with SQLAlchemy/Alembic. Vercel and Render are the target hosting platforms, subject to verifying current free-plan limits and suitability; no paid services or additional infrastructure are approved for the prototype. Sarvam AI is the target backend-only STT/TTS provider, behind replaceable adapters. The current prototype still has Azure Speech code and deterministic intents; Sarvam migration, RAG, and LLM integration are planned, not complete. See [technology decisions](./docs/TECHNOLOGY_DECISIONS.md).
 
 ## Planning documents
 
@@ -29,6 +29,7 @@ Next.js/React/TypeScript frontend, Python/FastAPI modular API, PostgreSQL with o
 - [Development roadmap](./docs/DEVELOPMENT_ROADMAP.md)
 - [Security and safety](./docs/SECURITY_AND_SAFETY.md)
 - [Technology decisions](./docs/TECHNOLOGY_DECISIONS.md)
+- [Master project plan](./docs/MASTER_PROJECT_PLAN.md)
 
 ## Local development
 
@@ -36,7 +37,7 @@ Requirements: Node.js 20.9+, Python 3.12+, [uv](https://docs.astral.sh/uv/), and
 
 ### Install native PostgreSQL on Windows
 
-PostgreSQL is not currently installed or running on the machine used for this verification. Install it interactively from the [official PostgreSQL Windows download page](https://www.postgresql.org/download/windows/). Select the PostgreSQL Server and Command Line Tools, choose port `5432` unless it is already in use, and set a local administrator password. Do not use Docker or overwrite an existing PostgreSQL data directory.
+The current local development environment has PostgreSQL 17 installed and the project has passed its opt-in PostgreSQL integration test. For a new workstation, install PostgreSQL Server and Command Line Tools from the [official PostgreSQL Windows download page](https://www.postgresql.org/download/windows/). Choose port `5432` unless it is already in use. Do not use Docker or overwrite an existing PostgreSQL data directory.
 
 After installation, open a new PowerShell window (or the installed SQL Shell) and verify the service and command-line tools:
 
@@ -113,16 +114,16 @@ $env:NEXT_PUBLIC_API_BASE_URL = "http://localhost:8000"
 
 In the local development setup, enable development staff authentication only through the backend `.env` settings described above. Patient registration and appointment schedules are prototype-only and must use fictional data.
 
-Open `http://localhost:3000/assistant` for the patient-facing voice/text directory assistant. Text questions work without Azure Speech credentials. To enable microphone transcription and spoken responses, configure these values in the local root `.env` and restart the backend:
+Open `http://localhost:3000/assistant` for the patient-facing voice/text directory assistant. Text questions work without speech-provider credentials. The existing prototype speech adapter uses Azure Speech and requires these values in the local root `.env`:
 
 ```text
 AZURE_SPEECH_KEY=<your local Azure Speech resource key>
 AZURE_SPEECH_ENDPOINT=https://<your-resource-name>.cognitiveservices.azure.com
 ```
 
-Do not place these values in `NEXT_PUBLIC_*` variables, frontend code, or commits. The browser sends a short WAV recording to the backend; the backend calls Azure Speech and does not persist the audio or transcript. Azure Speech processes audio and spoken response text. Provider retention, regional availability, contractual terms, and voice quality have not been reviewed for production. The user must acknowledge the microphone notice before recording. Use non-sensitive test phrases only.
+Do not place these values in `NEXT_PUBLIC_*` variables, frontend code, or commits. The browser sends a short WAV recording to the backend; the backend calls the configured provider and does not persist the audio. The current Azure adapter has not been tested with real microphone recordings or playback. The planned Sarvam adapter is not yet implemented. Before sending audio to any provider, review current terms, data handling, availability, limits, and remaining credits. The user must acknowledge the microphone notice before recording. Use non-sensitive test phrases only.
 
-The assistant currently answers configured hospital hours, address/contact details, department listings, and doctor directory questions. It does not provide appointment availability, patient lookup/registration, bookings, cancellations, FAQs, or medical advice. Requests to change patient/appointment records are referred to reception and make no database changes. Emergency instructions provide a direct `tel:112` option and advise going to reception; they do not dispatch or alert hospital staff.
+The assistant currently answers configured hospital hours, address/contact details, department listings, doctor directory questions, and configured demo-map directions. It does not provide appointment availability, patient lookup/registration, bookings, cancellations, RAG-backed FAQs, or medical advice. Requests to change patient/appointment records are referred to reception and make no database changes. Emergency instructions provide a direct `tel:112` option and advise going to reception; they do not dispatch or alert hospital staff.
 
 ### Tests
 
@@ -142,7 +143,7 @@ npm run build
 
 ### Manual voice check
 
-1. Configure a test Azure Speech resource and the two backend environment variables above. Confirm the resource endpoint/region supports the required Speech features and voices.
+1. For the existing Azure prototype only, configure a test Azure Speech resource and the two backend environment variables above. For the planned Sarvam milestone, wait until the backend adapter is implemented and configure its documented backend-only key; do not put credentials in the frontend.
 2. Start the backend and frontend and visit `/assistant` over `localhost` or HTTPS.
 3. Use only a consented, non-sensitive phrase such as asking for hospital hours. Test Gujarati (`gu-IN`), Hindi (`hi-IN`), and Indian English (`en-IN`) separately.
 4. Verify the transcript appears for correction before submission, the response matches configured database data, and play/mute/replay controls work. Deny microphone permission and verify text input remains usable.
@@ -158,10 +159,10 @@ $env:POSTGRES_TEST_DATABASE_URL = "postgresql+psycopg://voicecare_dev:replace-wi
 uv run pytest tests/test_postgres_integration.py
 ```
 
-Never point the integration-test URL at a development or production database. PostgreSQL verification remains pending until migrations, model consistency, seeding, and the PostgreSQL integration test are run against a local PostgreSQL server. Current PostgreSQL integration coverage is a migration/seed/directory/staff-login smoke test; the broader permission, patient/appointment, and tenant-isolation suite currently runs against SQLite and still needs PostgreSQL execution. Booking uniqueness is database-enforced for active appointments, but a repeated booking request returns a slot conflict; idempotency-key replay is not implemented.
+Never point the integration-test URL at a development or production database. PostgreSQL migrations, model consistency check, seed, and the PostgreSQL integration test have been run successfully in the current local environment. The PostgreSQL integration test is a migration/seed/directory/staff-login smoke test; broader permission, patient/appointment, and tenant-isolation tests still primarily run against SQLite. Booking uniqueness is database-enforced for active appointments, but idempotency-key replay is not implemented.
 
 ## Next step
 
-Next: configure Azure Speech locally and run the documented manual quality check for all three selected locales. Then design and review a patient identity/consent model before considering any voice-based patient or appointment transactions. Separately complete native PostgreSQL migration/integration verification and the OIDC provider handshake. Keep Docker/containerization out of this stage.
+Next: implement the replaceable Sarvam STT/TTS adapter and verify its current account limits/credits, then run a consented real-device benchmark for all three selected locales. Keep the assistant read-only while evaluating the conversation/RAG/LLM design and safety contract. Patient identity/consent review must precede any patient or appointment voice transactions. OIDC and unrelated modules are not part of this voice-first milestone. Keep Docker/containerization out of scope.
 
 Do not add real patient data, clinical records, payment processing, or live hospital integrations until the applicable product, security, privacy, legal, vendor, and hospital approval gates are complete.

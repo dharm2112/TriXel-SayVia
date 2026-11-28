@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -19,7 +20,7 @@ from app.services.speech import (
     SpeechProviderError,
     SpeechServiceNotConfigured,
 )
-from app.services.voice_assistant import respond_to_turn
+from app.services.voice_assistant import clear_conversation, respond_to_turn
 
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 router = APIRouter(prefix="/voice", tags=["voice"])
@@ -80,7 +81,13 @@ def respond(
 ) -> AssistantTurnResponse:
     response.headers["Cache-Control"] = "no-store"
     try:
-        return respond_to_turn(request.text, request.language, db, settings)
+        return respond_to_turn(
+            request.text,
+            request.language,
+            db,
+            settings,
+            session_id=request.session_id,
+        )
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,
@@ -89,6 +96,15 @@ def respond(
                 "message": "Verified hospital information is temporarily unavailable.",
             },
         ) from exc
+
+
+@router.delete("/session/{session_id}", status_code=204)
+def end_conversation_session(session_id: UUID) -> Response:
+    clear_conversation(session_id)
+    return Response(
+        status_code=204,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/synthesize")

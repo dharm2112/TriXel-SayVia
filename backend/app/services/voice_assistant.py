@@ -1,10 +1,13 @@
+import heapq
 import re
+from threading import Lock
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import Department, Doctor, Hospital
+from app.models import Department, Doctor, Hospital, Location, NavigationEdge
 from app.schemas import AssistantLanguage, AssistantTurnKind, AssistantTurnResponse
 
 EMERGENCY_PHRASES = (
@@ -69,14 +72,63 @@ MEDICAL_TERMS = (
     "दर्द",
 )
 
+_CONVERSATION_LOCK = Lock()
+_CONVERSATION_TURNS: dict[UUID, list[str]] = {}
+MAX_SESSION_TURNS = 10
+
+
+def clear_conversation(session_id: UUID) -> None:
+    with _CONVERSATION_LOCK:
+        _CONVERSATION_TURNS.pop(session_id, None)
+
+
+def _remember_turn(session_id: UUID | None, text: str) -> None:
+    if session_id is None:
+        return
+    with _CONVERSATION_LOCK:
+        turns = _CONVERSATION_TURNS.setdefault(session_id, [])
+        turns.append(text.strip())
+        if len(turns) > MAX_SESSION_TURNS:
+            del turns[:-MAX_SESSION_TURNS]
+
 
 def respond_to_turn(
     text: str,
     language: AssistantLanguage,
     db: Session,
     settings: Settings,
+    session_id: UUID | None = None,
 ) -> AssistantTurnResponse:
     query = _normalize(text)
+    _remember_turn(session_id, text)
+    navigation_intent = _has_any(
+        query,
+        (
+            "where is",
+            "way to",
+            "directions",
+            "direction",
+            "route",
+            "navigate",
+            "રસ્તો",
+            "ક્યાં છે",
+            "दिशा",
+            "रास्ता",
+            "कैसे जाए",
+        ),
+    )
+
+    if _has_any(query, ("hello", "hi ", "good morning", "namaste", "नमस्ते", "હેલો")):
+        return _reply(
+            "answer",
+            language,
+            {
+                AssistantLanguage.ENGLISH_INDIA: "Hello. I can help with verified hospital hours, departments, doctors, and directions. How can I help?",
+                AssistantLanguage.HINDI: "नमस्ते। मैं सत्यापित अस्पताल समय, विभाग, डॉक्टर और दिशा बताने में मदद कर सकता हूँ। मैं आपकी क्या सहायता करूँ?",
+                AssistantLanguage.GUJARATI: "નમસ્કાર. હું ચકાસેલા હોસ્પિટલનો સમય, વિભાગો, ડૉક્ટર અને દિશા અંગે મદદ કરી શકું છું. હું કેવી રીતે મદદ કરું?",
+            },
+            "greeting",
+        )
     if _has_any(query, EMERGENCY_PHRASES):
         return _reply(
             "human_help",
@@ -230,7 +282,7 @@ def respond_to_turn(
             "हृदय",
         ),
     )
-    if department_intent:
+    if department_intent and not navigation_intent:
         matching = [item for item in departments if _normalize(item.name) in query]
         results = matching or departments
         if not results:
@@ -256,7 +308,7 @@ def respond_to_turn(
             "departments",
         )
 
-    if _has_any(
+    if not navigation_intent and _has_any(
         query,
         ("doctor", "doctors", "physician", "डॉक्टर", "चिकित्सक", "ડૉક્ટર", "ડોક્ટર", "તબીબ"),
     ):
@@ -306,6 +358,72 @@ def respond_to_turn(
             "doctors",
         )
 
+    if navigation_intent:
+        locations = db.scalars(
+            select(Location)
+            .where(
+                Location.hospital_id == settings.hospital_id,
+                Location.is_active.is_(True),
+            )
+            .order_by(Location.name)
+        ).all()
+        destination = next(
+            (
+                location
+                for location in locations
+                if _normalize(location.name).replace("demo ", "") in query
+            ),
+            None,
+        )
+        if destination is None:
+            return _reply(
+                "answer",
+                language,
+                {
+                    AssistantLanguage.ENGLISH_INDIA: (
+                        "Please choose or say a configured destination, such as Reception, Cardiology, Laboratory, or Pharmacy."
+                    ),
+                    AssistantLanguage.HINDI: (
+                        "कृपया रिसेप्शन, हृदय विभाग, प्रयोगशाला या फार्मेसी जैसे दर्ज गंतव्य का नाम बताएँ।"
+                    ),
+                    AssistantLanguage.GUJARATI: (
+                        "કૃપા કરીને રિસેપ્શન, કાર્ડિયોલૉજી, લેબોરેટરી અથવા ફાર્મસી જેવા દર્જ કરેલા સ્થળનું નામ કહો."
+                    ),
+                },
+                "navigation",
+            )
+
+        origin = next(
+            (location for location in locations if "main entrance" in _normalize(location.name)),
+            None,
+        )
+        if origin is None:
+            origin = locations[0] if locations else None
+        route = _find_configured_route(db, settings, origin, destination) if origin else None
+        if route is None:
+            return _reply(
+                "unavailable",
+                language,
+                {
+                    AssistantLanguage.ENGLISH_INDIA: "No configured route is available for that destination.",
+                    AssistantLanguage.HINDI: "उस गंतव्य के लिए कोई दर्ज मार्ग उपलब्ध नहीं है।",
+                    AssistantLanguage.GUJARATI: "તે સ્થળ માટે કોઈ દર્જ કરેલ માર્ગ ઉપલબ્ધ નથી.",
+                },
+                "navigation",
+            )
+
+        step_names = " -> ".join(location.name for location in route)
+        return _reply(
+            "answer",
+            language,
+            {
+                AssistantLanguage.ENGLISH_INDIA: f"The configured demo route is: {step_names}.",
+                AssistantLanguage.HINDI: f"दर्ज किया गया डेमो मार्ग है: {step_names}।",
+                AssistantLanguage.GUJARATI: f"દર્જ કરેલ ડેમો માર્ગ છે: {step_names}.",
+            },
+            "navigation",
+        )
+
     return _reply(
         "answer",
         language,
@@ -339,6 +457,61 @@ def _reply(
         language=language,
         source=source,
     )
+
+
+def _find_configured_route(
+    db: Session,
+    settings: Settings,
+    origin: Location | None,
+    destination: Location,
+) -> list[Location] | None:
+    if origin is None:
+        return None
+    locations = db.scalars(
+        select(Location).where(
+            Location.hospital_id == settings.hospital_id,
+            Location.is_active.is_(True),
+        )
+    ).all()
+    locations_by_id = {location.location_id: location for location in locations}
+    edges = db.scalars(
+        select(NavigationEdge).where(NavigationEdge.hospital_id == settings.hospital_id)
+    ).all()
+    adjacency: dict[UUID, list[tuple[UUID, int]]] = {
+        location_id: [] for location_id in locations_by_id
+    }
+    for edge in edges:
+        if edge.from_location_id not in locations_by_id or edge.to_location_id not in locations_by_id:
+            continue
+        adjacency[edge.from_location_id].append((edge.to_location_id, edge.distance_meters))
+        if edge.is_bidirectional:
+            adjacency[edge.to_location_id].append((edge.from_location_id, edge.distance_meters))
+
+    distances = {origin.location_id: 0}
+    previous: dict[UUID, UUID] = {}
+    pending = [(0, str(origin.location_id), origin.location_id)]
+    while pending:
+        distance, _, location_id = heapq.heappop(pending)
+        if distance != distances.get(location_id):
+            continue
+        if location_id == destination.location_id:
+            break
+        for next_id, edge_distance in adjacency[location_id]:
+            new_distance = distance + edge_distance
+            if next_id not in distances or new_distance < distances[next_id]:
+                distances[next_id] = new_distance
+                previous[next_id] = location_id
+                heapq.heappush(pending, (new_distance, str(next_id), next_id))
+
+    if destination.location_id not in distances:
+        return None
+    path = [destination]
+    current_id = destination.location_id
+    while current_id != origin.location_id:
+        current_id = previous[current_id]
+        path.append(locations_by_id[current_id])
+    path.reverse()
+    return path
 
 
 def _normalize(value: str) -> str:

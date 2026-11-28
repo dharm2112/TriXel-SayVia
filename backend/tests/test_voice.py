@@ -134,6 +134,32 @@ def test_medical_questions_are_referred_to_qualified_staff(client) -> None:
     assert "cannot provide medical advice" in response.json()["text"]
 
 
+def test_navigation_answer_uses_configured_map(client, db_session) -> None:
+    seed_demo_data(db_session)
+
+    response = client.post(
+        "/api/v1/voice/respond",
+        json={
+            "text": "Directions to Demo Cardiology",
+            "language": "en-IN",
+            "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "navigation"
+    assert "Demo Main Entrance" in response.json()["text"]
+    assert "Demo Cardiology" in response.json()["text"]
+
+
+def test_conversation_session_can_be_cleared(client) -> None:
+    session_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    response = client.delete(f"/api/v1/voice/session/{session_id}")
+
+    assert response.status_code == 204
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_voice_request_rejects_unknown_language_and_extra_fields(client) -> None:
     unknown_language = client.post(
         "/api/v1/voice/respond",

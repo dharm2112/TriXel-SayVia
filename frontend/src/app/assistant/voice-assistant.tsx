@@ -35,6 +35,7 @@ const COPY: Record<
     emergencyCall: string;
     play: string;
     replay: string;
+    stopSpeaking: string;
     mute: string;
     unmute: string;
     consentRequired: string;
@@ -65,6 +66,7 @@ const COPY: Record<
     emergencyCall: "Call 112",
     play: "Play response",
     replay: "Replay",
+    stopSpeaking: "Stop response",
     mute: "Mute",
     unmute: "Unmute",
     consentRequired: "Please acknowledge the audio notice before starting the microphone.",
@@ -94,6 +96,7 @@ const COPY: Record<
     emergencyCall: "112 पर कॉल करें",
     play: "जवाब सुनें",
     replay: "फिर सुनें",
+    stopSpeaking: "जवाब बंद करें",
     mute: "आवाज़ बंद करें",
     unmute: "आवाज़ चालू करें",
     consentRequired: "माइक्रोफ़ोन शुरू करने से पहले ऑडियो सूचना स्वीकार करें।",
@@ -123,6 +126,7 @@ const COPY: Record<
     emergencyCall: "112 પર કૉલ કરો",
     play: "જવાબ સાંભળો",
     replay: "ફરી સાંભળો",
+    stopSpeaking: "જવાબ બંધ કરો",
     mute: "અવાજ બંધ કરો",
     unmute: "અવાજ ચાલુ કરો",
     consentRequired: "માઇક્રોફોન શરૂ કરતાં પહેલાં ઑડિયો સૂચના સ્વીકારો.",
@@ -159,10 +163,12 @@ export function VoiceAssistant() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [hasConsent, setHasConsent] = useState(false);
   const [hasAudio, setHasAudio] = useState(false);
   const [status, setStatus] = useState("");
+  const [sessionId] = useState(() => crypto.randomUUID());
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -363,7 +369,7 @@ export function VoiceAssistant() {
       const response = await fetch(`${API_BASE_URL}/api/v1/voice/respond`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: submittedQuestion, language }),
+        body: JSON.stringify({ text: submittedQuestion, language, session_id: sessionId }),
       });
       const body: unknown = await response.json();
       if (sessionGeneration !== sessionGenerationRef.current) return;
@@ -381,6 +387,9 @@ export function VoiceAssistant() {
         ...items,
         { id: crypto.randomUUID(), speaker: "VoiceCare", text: result.data.text },
       ]);
+      if (!isMuted) {
+        void playResponse(result.data);
+      }
     } catch {
       if (sessionGeneration === sessionGenerationRef.current) {
         setStatus("The assistant service is unavailable. Please try again or ask reception.");
@@ -390,8 +399,9 @@ export function VoiceAssistant() {
     }
   }
 
-  async function playResponse() {
-    if (!reply || !API_BASE_URL || isMuted) return;
+  async function playResponse(replyOverride?: AssistantReply) {
+    const responseReply = replyOverride ?? reply;
+    if (!responseReply || !API_BASE_URL || isMuted) return;
     const sessionGeneration = sessionGenerationRef.current;
     const abortController = new AbortController();
     audioRequestAbortRef.current?.abort();
@@ -402,7 +412,7 @@ export function VoiceAssistant() {
       const response = await fetch(`${API_BASE_URL}/api/v1/voice/synthesize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: reply.text, language: reply.language }),
+        body: JSON.stringify({ text: responseReply.text, language: responseReply.language }),
         signal: abortController.signal,
       });
       if (sessionGeneration !== sessionGenerationRef.current) return;
@@ -416,6 +426,13 @@ export function VoiceAssistant() {
       audioUrlRef.current = audioUrl;
       const audio = new Audio(audioUrl);
       audio.muted = isMuted;
+      audio.onplaying = () => setIsSpeaking(true);
+      audio.onended = () => setIsSpeaking(false);
+      audio.onpause = () => setIsSpeaking(false);
+      audio.onerror = () => {
+        setIsSpeaking(false);
+        setStatus(copy.textOnly);
+      };
       audioRef.current = audio;
       setHasAudio(true);
       await audio.play();
@@ -437,6 +454,12 @@ export function VoiceAssistant() {
     } catch {
       setStatus(copy.textOnly);
     }
+  }
+
+  function stopSpeaking() {
+    audioRef.current?.pause();
+    if (audioRef.current) audioRef.current.currentTime = 0;
+    setIsSpeaking(false);
   }
 
   function toggleMute() {
@@ -472,7 +495,14 @@ export function VoiceAssistant() {
     setIsProcessing(false);
     setIsSending(false);
     setIsSynthesizing(false);
+    setIsSpeaking(false);
     setStatus("");
+    if (API_BASE_URL) {
+      void fetch(`${API_BASE_URL}/api/v1/voice/session/${sessionId}`, {
+        method: "DELETE",
+        cache: "no-store",
+      }).catch(() => undefined);
+    }
   }
 
   return (
@@ -506,10 +536,23 @@ export function VoiceAssistant() {
         </select>
       </label>
 
-      <div className={`voice-indicator${isListening ? " is-listening" : ""}`} aria-live="polite">
+      <div
+        className={`voice-indicator${isListening ? " is-listening" : ""}${isSpeaking ? " is-speaking" : ""}`}
+        aria-live="polite"
+      >
         <span className="voice-pulse" aria-hidden="true" />
         <span>
-          {isListening ? copy.recording : isProcessing ? copy.processing : "Voice and text are available."}
+          {isListening
+            ? copy.recording
+            : isProcessing
+              ? copy.processing
+              : isSynthesizing
+                ? "Preparing spoken response…"
+                : isSending
+                  ? "Getting a response…"
+                  : isSpeaking
+                    ? "VoiceCare is speaking…"
+                    : "Voice and text are available."}
         </span>
       </div>
       <div className="voice-actions">
@@ -567,6 +610,9 @@ export function VoiceAssistant() {
             </button>
             <button className="secondary-button" type="button" onClick={() => void replayResponse()} disabled={!hasAudio || isMuted}>
               {copy.replay}
+            </button>
+            <button className="secondary-button" type="button" onClick={stopSpeaking} disabled={!isSpeaking}>
+              {copy.stopSpeaking}
             </button>
             <button className="secondary-button" type="button" onClick={toggleMute}>
               {isMuted ? copy.unmute : copy.mute}

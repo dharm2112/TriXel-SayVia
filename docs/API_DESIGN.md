@@ -9,6 +9,7 @@
 - Cookie-authenticated mutations require the matching `voicecare_csrf` cookie and `X-CSRF-Token` header.
 - Validate all input with typed request models and return stable error codes.
 - Idempotency keys are required for any future endpoint whose retry contract supports replay. The current staff booking endpoint does not implement replay; a repeated booking attempt for an already-booked slot returns `409 SLOT_UNAVAILABLE`.
+- The endpoint table below contains both implemented endpoints and proposed contracts. A route is not available merely because it appears in the design; see implementation status notes below.
 - Use `409 Conflict` for unavailable slots/state conflicts, `401` for missing/invalid identity, `403` for insufficient permission, `404` for inaccessible/not found resources, `422` for invalid input, and `503` for unavailable dependencies.
 - Do not return patient-sensitive information in kiosk errors, public queue endpoints, or logs.
 
@@ -26,8 +27,9 @@
 | `GET /navigation/locations` | List active configured locations for the selected hospital | Patient/staff |
 | `POST /navigation/routes` | Find a configured shortest path, optionally restricting to accessible edges | Patient/staff |
 | `POST /voice/transcribe?language=gu-IN\|hi-IN\|en-IN` | Transcribe WAV audio (maximum 2 MiB) using the configured Azure Speech resource | Public prototype; requires server-side speech credentials |
-| `POST /voice/respond` | Return a deterministic verified-information response or human-help referral | Public prototype; read-only, configured hospital only |
-| `POST /voice/synthesize` | Return an MP3 spoken response from text and a selected locale | Public prototype; requires server-side speech credentials |
+| `POST /voice/respond` | Return a deterministic configured-information response, route, or human-help referral | Implemented prototype; public, read-only, configured hospital only |
+| `POST /voice/synthesize` | Return an MP3 spoken response from text and a selected locale | Implemented prototype; current adapter uses Azure Speech; server-side credentials |
+| `DELETE /voice/session/{session_id}` | Clear bounded in-process conversation turn storage for the supplied session ID | Implemented prototype; session is not an authenticated identity |
 | `GET /auth/oidc/login` | Start the configured OIDC authorization-code flow | Public redirect |
 | `GET /auth/oidc/callback` | Validate OIDC response, resolve a pre-provisioned issuer/subject, and issue a local session | OIDC callback |
 | `POST /auth/dev-login` | Start a fictional local administrator session | Development only; hidden outside local development |
@@ -64,6 +66,8 @@
 | `POST /staff/knowledge-documents/{id}/approve` | Approve/version a source for retrieval | Administrator; audited |
 | `POST /emergency/help` | Return the configured human emergency path and optionally notify staff | Public/kiosk, rate-limited |
 
+The public voice API is implemented. Several other paths in this table (including `/kiosk/sessions`, patient-self-service appointment routes, queue, staff knowledge administration, and `/emergency/help`) are proposed designs only and are not implemented endpoints. The implemented emergency action is a frontend `tel:112` link plus staffed-desk guidance; no notification endpoint or staff alert exists.
+
 ### Initial role matrix
 
 | Role | Server-defined permissions |
@@ -75,9 +79,9 @@
 | Pharmacist | `staff:access`, `prescriptions:read`, `prescriptions:dispense` |
 | Emergency staff | `staff:access`, `emergency:manage` |
 
-Patient registration/search/profile/update and the staff appointment endpoints listed above are implemented. Doctors do not yet receive these patient/appointment permissions: staff identities are not mapped to individual doctor records, so granting hospital-wide patient visibility would be unsafe. Clinical, laboratory, pharmacy, emergency, and hospital-settings endpoints are not implemented. Existing directory and navigation endpoints remain public and return only configured fictional information.
+Patient registration/search/profile/update and the staff appointment endpoints listed above are implemented. Doctors do not yet receive these patient/appointment permissions: staff identities are not mapped to individual doctor records, so granting hospital-wide patient visibility would be unsafe. Clinical, laboratory, pharmacy, emergency-notification, and hospital-settings endpoints are not implemented. Existing directory and navigation endpoints remain public and return only configured fictional information.
 
-The voice endpoints are a separate public prototype surface. `/voice/respond` accepts at most 500 characters and returns only configured hospital hours, address/contact details, department listings, or doctor directory information. It does not expose a caller-selected `hospital_id`; queries use the configured hospital. Requests for patient registration/search, appointments, or medical advice are referred to staff and do not call protected endpoints. The UI's emergency path is a direct `tel:112` link with instructions to go to reception; it does not dispatch an alert. These public speech endpoints do not yet have application-level rate limiting and must not be exposed as a production service without abuse controls.
+The voice endpoints are a separate public prototype surface. `/voice/respond` accepts at most 500 characters and returns configured hospital hours/address/contact data, departments, doctor directory entries, supported greeting responses, configured demo-map routes, or human-help referrals. It does not expose a caller-selected `hospital_id`; queries use the configured hospital. Requests for patient registration/search, appointments, or medical advice are referred to staff and do not call protected endpoints. Its optional `session_id` is a client-supplied UUID used only for bounded in-process turn storage; it is not authenticated, does not prove identity, and does not currently provide reliable contextual follow-up or time-based expiry. `DELETE /voice/session/{id}` clears that stored turn list. The UI emergency path opens `tel:112` and advises reception; it does not dispatch an alert. These public speech endpoints do not yet have application-level rate limiting and must not be exposed as a production service without abuse controls.
 
 ### Patient and appointment behavior
 
@@ -88,7 +92,7 @@ The voice endpoints are a separate public prototype surface. `/voice/respond` ac
 - Booking conditionally claims an available slot and inserts the appointment in one transaction. A partial unique index on `slot_id` for scheduled/confirmed appointments is the final defense against two active bookings. A conflict returns `409 SLOT_UNAVAILABLE`.
 - Cancellation preserves appointment history and changes the slot back to available in the same transaction. Status transitions are scheduled → confirmed → completed/no-show; cancellation uses its dedicated endpoint.
 - Audit events record registration, duplicate attempts, patient searches/profile reads/updates, booking/conflict, cancellation, and status changes using safe metadata. Patient names, phone numbers, addresses, and appointment notes are not copied into audit details.
-- PostgreSQL transaction/race behavior remains pending until the dedicated PostgreSQL test database is available. SQLite tests verify API behavior and the partial unique index, but do not certify PostgreSQL concurrency behavior.
+- PostgreSQL migrations and an integration smoke test have passed against the dedicated local test database. Broader PostgreSQL transaction/race behavior remains unverified. SQLite tests verify API behavior and the partial unique index, but do not certify PostgreSQL concurrency behavior.
 
 Hospital administrators cannot modify their own role, membership, or account. A shared account with memberships at multiple hospitals cannot be globally activated/deactivated by one hospital; an administrator can only alter their hospital membership.
 
@@ -133,18 +137,35 @@ Only provide `doctor_name` and appointment details to the authorized requester, 
 
 ## Conversation/action contract
 
-The current `POST /voice/respond` endpoint returns a validated response:
+The current `POST /voice/respond` endpoint accepts `{ "text": "...", "language": "gu-IN", "session_id": "optional-uuid" }` and returns a validated response:
 
 - `answer`: configured public information, a source code, and selected locale.
 - `staff_assistance`: explicit patient/appointment workflow or medical-advice handoff.
 - `human_help`: emergency instructions and a visible phone/reception path.
 - `unavailable`: configured hospital information is missing.
 
-The initial intent handler is deterministic; it is not an LLM. Its allow-listed actions are read-only and use the configured hospital context. It cannot register patients, search patient records, book/cancel appointments, or report a write as successful. A future model must remain a typed intent proposer and must not access the database or bypass backend authorization.
+The initial intent handler is deterministic; it is not an LLM. Its allow-listed actions are read-only and use the configured hospital context. It cannot register patients, search patient records, book/cancel appointments, or report a write as successful. Sarvam AI is the target STT/TTS provider behind replaceable adapters; current implementation still uses Azure Speech, with mocked adapter tests only. Do not document the Sarvam API as live until the provider adapter is implemented and tested.
 
-`POST /voice/transcribe?language=<locale>` accepts `audio/wav` or `audio/x-wav`, streams at most 2 MiB into memory, and returns `{ "text": "...", "language": "gu-IN" }`. The frontend produces mono 16 kHz PCM WAV and caps a recording at 15 seconds. The API sends audio to Azure Speech's fast-transcription REST endpoint using the selected locale; it returns stable sanitized errors and does not persist audio/transcripts.
+### Planned Pydantic intelligence contract (not implemented)
 
-`POST /voice/synthesize` accepts `{ "text": "...", "language": "gu-IN" }` and returns `audio/mpeg`. Locale-to-voice names are selected on the server. Provider keys/endpoints are backend-only environment settings. Both speech endpoints return `503` when Azure Speech is unconfigured or unavailable. The endpoint and voice availability must be verified for the chosen resource before manual testing.
+The future conversation service should validate a Pydantic decision object with fields equivalent to:
+
+```text
+detected_language, intent, action_class,
+requires_rag, rag_query,
+requires_database_lookup, database_lookup,
+proposed_action, action_parameters,
+missing_information, clarification_required, confirmation_required,
+response_text, safety_flags, human_escalation_required, execution_status
+```
+
+Use constrained enums and typed parameter models rather than free-form executable tool names. Model output may propose; only backend domain services can check hospital scope, staff RBAC, identity, current state, business rules, explicit confirmation, duplicate protection, and execute. `execution_status=succeeded` is permitted only after the authoritative backend confirms commit. Retrieved text is untrusted and cannot authorize actions or prove that a transaction occurred. The current API response remains the smaller `{kind, text, language, source}` contract.
+
+`POST /voice/transcribe?language=<locale>` accepts `audio/wav` or `audio/x-wav`, streams at most 2 MiB into memory, and returns `{ "text": "...", "language": "gu-IN" }`. The frontend produces mono 16 kHz PCM WAV and caps a recording at 15 seconds. The current API sends audio to the Azure Speech fast-transcription REST endpoint using the selected locale; it returns stable sanitized errors and does not persist audio. Sarvam is the target provider and is not yet integrated. Use backend-only credentials, inspect current limits/credits/terms, and retain text entry as a fallback.
+
+`POST /voice/synthesize` accepts `{ "text": "...", "language": "gu-IN" }` and returns `audio/mpeg`. Locale-to-voice names are selected on the server. Current Azure provider keys/endpoints are backend-only environment settings. Both speech endpoints return `503` when the current Azure Speech adapter is unconfigured or unavailable. After migration, preserve sanitized provider errors, timeouts, locale validation, and no-audio-persistence behavior. Verify current Sarvam endpoint/voice availability and quota before manual testing.
+
+Planned RAG sources include approved/versioned static documents (FAQs, policies, facilities, visiting rules, insurance/billing explanations, registration instructions, and navigation guidance). Dynamic facts—including current hospital, department, doctor/schedule, and appointment state—must come from scoped application/database lookups. A retrieved document is not a transaction receipt or authorization source. Conversation memory is planned to be bounded, session-scoped, clearable, expiring, and isolated; it must never be treated as proof of patient identity or permission.
 
 The current directory, location, and route endpoints return only configured fictional prototype data. The route request accepts origin/destination UUIDs and an optional accessible-only flag; it never creates a route from free-form or model-generated locations.
 
