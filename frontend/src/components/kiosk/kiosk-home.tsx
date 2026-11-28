@@ -313,13 +313,27 @@ export function KioskHome({
 
       {/* Voice Assistant Centerpiece Stage */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-teal-950 via-slate-950 to-slate-950 text-white p-6 sm:p-10 shadow-xl border border-teal-800/40 text-center">
-        {/* Soft Ambient Radial Light */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] h-[520px] bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
+        {/* Soft Ambient Radial Light & Light Leaks */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[580px] h-[580px] bg-teal-500/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-24 -left-24 w-80 h-80 bg-cyan-500/10 rounded-full blur-2xl pointer-events-none" />
+        <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
+
+        {/* Floating Ambient Pills (Inspired by Medora Hero UI) */}
+        <div className="hidden lg:flex items-center justify-between w-full absolute top-8 px-10 pointer-events-none z-10">
+          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs font-semibold text-teal-200 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>AI Clinical Triage Online</span>
+          </div>
+          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs font-semibold text-teal-200 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-cyan-400" />
+            <span>Avg Wait Time: 4 mins</span>
+          </div>
+        </div>
 
         <div className="relative z-10 max-w-3xl mx-auto flex flex-col items-center">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-400/20 text-teal-300 text-xs font-semibold mb-3">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>AI Multilingual Clinical Voice Assistant</span>
+          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 text-xs font-semibold mb-3">
+            <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+            <span>Smarter AI Healthcare Starts With VoiceCare</span>
           </div>
 
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight">
@@ -333,9 +347,9 @@ export function KioskHome({
           <div className="my-6 relative flex flex-col items-center justify-center">
             <VoiceSphere3D
               state={voiceState}
-              size={240}
+              size={280}
               onClick={handleToggleVoice}
-              className="drop-shadow-[0_0_35px_rgba(20,184,166,0.3)]"
+              className="drop-shadow-[0_0_45px_rgba(0,242,254,0.35)]"
             />
 
             {/* Audio Waveform */}

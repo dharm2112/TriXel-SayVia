@@ -8,7 +8,9 @@ import {
   Calendar,
   LayoutDashboard,
   ListOrdered,
+  LogOut,
   Menu,
+  RotateCw,
   Settings,
   ShieldCheck,
   Users,
@@ -21,7 +23,7 @@ import { StaffOverviewView } from "./staff-overview-view";
 import { StaffPatientsView } from "./staff-patients-view";
 import { StaffQueueView } from "./staff-queue-view";
 import { StaffSettingsView } from "./staff-settings-view";
-import { MOCK_HOSPITAL_INFO } from "@/lib/mock-data";
+import { useStaffWorkspace } from "@/app/staff/staff-workspace";
 
 export type StaffTab =
   | "overview"
@@ -33,8 +35,20 @@ export type StaffTab =
   | "settings";
 
 export function StaffShell() {
+  const {
+    identity,
+    dashboard,
+    hospitalId,
+    hospitalName,
+    loading,
+    error,
+    setHospitalId,
+    loginDev,
+    logoutUser,
+    refresh,
+  } = useStaffWorkspace();
+
   const [activeTab, setActiveTab] = useState<StaffTab>("overview");
-  const [selectedHospital, setSelectedHospital] = useState(MOCK_HOSPITAL_INFO.hospital_id);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const navItems: { key: StaffTab; label: string; icon: React.ReactNode }[] = [
@@ -46,6 +60,86 @@ export function StaffShell() {
     { key: "staff", label: "Staff & Roles", icon: <ShieldCheck className="w-4 h-4" /> },
     { key: "settings", label: "Settings", icon: <Settings className="w-4 h-4" /> },
   ];
+
+  // If loading session
+  if (loading && !identity) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-slate-100">
+        <div className="text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-teal-600 flex items-center justify-center font-black text-xl text-white mx-auto shadow-lg shadow-teal-500/20 animate-pulse">
+            VC
+          </div>
+          <p className="text-sm font-semibold text-slate-400">Verifying staff credentials…</p>
+        </div>
+      </div>
+    );
+  }
+
+  // If not logged in
+  if (!identity) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 px-4 text-slate-100">
+        <div className="w-full max-w-md p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal-600 flex items-center justify-center font-black text-sm text-white">
+              VC
+            </div>
+            <div>
+              <h1 className="text-xl font-black text-white">VoiceCare Staff Workspace</h1>
+              <p className="text-xs text-teal-400 font-mono uppercase tracking-wider">Authentication Required</p>
+            </div>
+          </div>
+
+          <p className="text-sm text-slate-400 leading-relaxed">
+            Access to hospital patient records, clinical schedules, and memberships is restricted to verified clinical and administrative staff.
+          </p>
+
+          {error && (
+            <div className="p-3.5 rounded-xl bg-rose-950/50 border border-rose-800/60 text-xs text-rose-300">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-3 pt-2">
+            <button
+              type="button"
+              onClick={() => void loginDev()}
+              className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm transition-all shadow-md shadow-teal-900/30 flex items-center justify-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Sign in with Development Account</span>
+            </button>
+
+            <a
+              href="/api/v1/auth/oidc/login"
+              className="w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-2 border border-slate-700"
+            >
+              Sign in with Enterprise SSO (OIDC)
+            </a>
+          </div>
+
+          <div className="border-t border-slate-800/80 pt-4 flex items-center justify-between text-xs text-slate-500">
+            <Link href="/" className="hover:text-slate-300 flex items-center gap-1.5 transition-colors">
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Open Patient Kiosk</span>
+            </Link>
+            <span>v1.0 Production Stack</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const userInitials = identity.display_name
+    ? identity.display_name
+        .split(" ")
+        .map((n) => n[0])
+        .slice(0, 2)
+        .join("")
+        .toUpperCase()
+    : "ST";
+
+  const userRole = (dashboard?.role || identity.memberships[0]?.role || "staff").replace(/_/g, " ").toUpperCase();
 
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-800 font-sans">
@@ -112,22 +206,29 @@ export function StaffShell() {
         </div>
 
         {/* Bottom User Profile */}
-        <div className="p-4 border-t border-slate-800/80">
+        <div className="p-4 border-t border-slate-800/80 space-y-3">
           <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-900 border border-slate-800">
             <div className="w-9 h-9 rounded-full bg-teal-700 text-white font-black text-xs flex items-center justify-center shrink-0">
-              PP
+              {userInitials}
             </div>
             <div className="min-w-0 flex-1">
-              <span className="text-xs font-bold text-white block truncate">Dr. Priya Patel</span>
+              <span className="text-xs font-bold text-white block truncate">{identity.display_name}</span>
               <span className="text-[10px] font-semibold text-teal-400 uppercase tracking-wider block font-mono">
-                Hospital Admin
+                {userRole}
               </span>
             </div>
+            <button
+              onClick={() => void logoutUser()}
+              title="Sign Out"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
 
           <Link
             href="/"
-            className="mt-3 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors border border-transparent hover:border-slate-800"
+            className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors border border-transparent hover:border-slate-800"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Open Patient Kiosk</span>
@@ -150,14 +251,30 @@ export function StaffShell() {
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 hidden sm:inline">
               Active Facility:
             </span>
-            <select
-              value={selectedHospital}
-              onChange={(e) => setSelectedHospital(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-slate-50 focus:ring-2 focus:ring-teal-600 max-w-[220px] sm:max-w-none truncate"
+            {identity.memberships.length > 1 ? (
+              <select
+                value={hospitalId}
+                onChange={(e) => setHospitalId(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-slate-50 focus:ring-2 focus:ring-teal-600 max-w-[240px] sm:max-w-none truncate"
+              >
+                {identity.memberships.map((m) => (
+                  <option key={m.membership_id} value={m.hospital_id}>
+                    {m.hospital_name} ({m.role.replace(/_/g, " ")})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-xs font-bold text-slate-800 px-2 py-1 rounded bg-slate-100">
+                {hospitalName || "VoiceCare Main Hospital"}
+              </span>
+            )}
+            <button
+              onClick={() => void refresh()}
+              title="Refresh facility data"
+              className="p-1 rounded text-slate-400 hover:text-slate-700 transition-colors"
             >
-              <option value={MOCK_HOSPITAL_INFO.hospital_id}>{MOCK_HOSPITAL_INFO.name}</option>
-              <option value="fictional-facility-2">VoiceCare Suburban Outpatient Clinic</option>
-            </select>
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           {/* Right Header Status */}
