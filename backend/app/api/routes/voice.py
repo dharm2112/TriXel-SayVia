@@ -19,8 +19,11 @@ from app.schemas import (
 from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
     AzureSpeechAdapter,
+    SarvamSpeechAdapter,
+    SpeechCreditsExhaustedError,
     SpeechProvider,
     SpeechProviderError,
+    SpeechRateLimitedError,
     SpeechServiceNotConfigured,
 )
 from app.services.voice_assistant import clear_conversation, is_emergency_text, respond_to_turn
@@ -56,6 +59,8 @@ def _enforce_voice_rate_limit(request: Request, bucket: str) -> None:
 
 
 def get_speech_provider(settings: Settings = Depends(get_settings)) -> SpeechProvider:
+    if settings.speech_provider == "sarvam":
+        return SarvamSpeechAdapter(settings)
     return AzureSpeechAdapter(settings)
 
 
@@ -170,6 +175,16 @@ async def transcribe_audio(
             status_code=503,
             detail={"code": "VOICE_PROVIDER_NOT_CONFIGURED", "message": "Voice recognition is not configured."},
         ) from exc
+    except SpeechCreditsExhaustedError as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "VOICE_CREDITS_EXHAUSTED", "message": "Voice recognition credits are exhausted. Please use text input."},
+        ) from exc
+    except SpeechRateLimitedError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "VOICE_RATE_LIMITED", "message": "Voice recognition is temporarily busy. Please use text input or try again."},
+        ) from exc
     except SpeechProviderError as exc:
         raise HTTPException(
             status_code=503,
@@ -252,6 +267,16 @@ async def synthesize_speech(
             status_code=503,
             detail={"code": "VOICE_PROVIDER_NOT_CONFIGURED", "message": "Spoken responses are not configured."},
         ) from exc
+    except SpeechCreditsExhaustedError as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "VOICE_CREDITS_EXHAUSTED", "message": "Spoken response credits are exhausted."},
+        ) from exc
+    except SpeechRateLimitedError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "VOICE_RATE_LIMITED", "message": "Spoken responses are temporarily busy. Please read the text response."},
+        ) from exc
     except SpeechProviderError as exc:
         raise HTTPException(
             status_code=503,
@@ -259,7 +284,7 @@ async def synthesize_speech(
         ) from exc
     return Response(
         content=audio,
-        media_type="audio/mpeg",
+        media_type=getattr(speech, "synthesis_media_type", "audio/mpeg"),
         headers={"Cache-Control": "no-store"},
     )
 

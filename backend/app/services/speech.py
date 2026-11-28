@@ -1,3 +1,5 @@
+import base64
+import binascii
 import json
 from typing import Protocol
 from xml.sax.saxutils import escape
@@ -8,6 +10,7 @@ from app.config import Settings
 from app.schemas import AssistantLanguage
 
 TRANSCRIPTION_API_VERSION = "2025-10-15"
+SARVAM_MAX_TTS_CHARS = 2500
 VOICE_NAMES = {
     AssistantLanguage.GUJARATI: "gu-IN-DhwaniNeural",
     AssistantLanguage.HINDI: "hi-IN-SwaraNeural",
@@ -23,6 +26,14 @@ class SpeechProviderError(Exception):
     pass
 
 
+class SpeechCreditsExhaustedError(SpeechProviderError):
+    pass
+
+
+class SpeechRateLimitedError(SpeechProviderError):
+    pass
+
+
 class SpeechProvider(Protocol):
     async def transcribe(self, audio: bytes, language: AssistantLanguage) -> str: ...
 
@@ -30,6 +41,8 @@ class SpeechProvider(Protocol):
 
 
 class AzureSpeechAdapter:
+    synthesis_media_type = "audio/mpeg"
+
     def __init__(
         self,
         settings: Settings,
@@ -152,6 +165,127 @@ class AzureSpeechAdapter:
                     headers=headers,
                     params=params,
                     content=content,
+                )
+        except httpx.HTTPError as exc:
+            raise SpeechProviderError("Speech provider could not be reached.") from exc
+
+
+class SarvamSpeechAdapter:
+    def __init__(
+        self,
+        settings: Settings,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.settings = settings
+        self.client = client
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(
+            self.settings.sarvam_api_key
+            and self.settings.sarvam_api_key.get_secret_value().strip()
+        )
+
+    @property
+    def synthesis_media_type(self) -> str:
+        return "audio/mpeg" if self.settings.sarvam_tts_output_codec == "mp3" else "audio/wav"
+
+    async def transcribe(self, audio: bytes, language: AssistantLanguage) -> str:
+        if not self.is_configured:
+            raise SpeechServiceNotConfigured
+        url = f"{self._base_url()}/speech-to-text"
+        files = {"file": ("voice.wav", audio, "audio/wav")}
+        data = {
+            "model": self.settings.sarvam_stt_model,
+            "language_code": language.value,
+        }
+        response = await self._post(url, headers=self._headers(), files=files, data=data)
+        self._raise_for_status(response, "Speech recognition")
+
+        try:
+            result = response.json()
+            transcript = result.get("transcript") if isinstance(result, dict) else None
+            if not isinstance(transcript, str):
+                raise ValueError("Missing transcript string.")
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SpeechProviderError("Speech recognition provider returned an invalid response.") from exc
+        return transcript.strip()[:500]
+
+    async def synthesize(self, text: str, language: AssistantLanguage) -> bytes:
+        if not self.is_configured:
+            raise SpeechServiceNotConfigured
+        url = f"{self._base_url()}/text-to-speech"
+        payload = {
+            "text": text[:SARVAM_MAX_TTS_CHARS],
+            "target_language_code": language.value,
+            "model": self.settings.sarvam_tts_model,
+            "speaker": self.settings.sarvam_tts_speaker,
+            "output_audio_codec": self.settings.sarvam_tts_output_codec,
+        }
+        response = await self._post(
+            url,
+            headers={**self._headers(), "Content-Type": "application/json"},
+            json_body=payload,
+        )
+        self._raise_for_status(response, "Speech synthesis")
+
+        try:
+            result = response.json()
+            audios = result.get("audios") if isinstance(result, dict) else None
+            if not isinstance(audios, list) or not audios or not isinstance(audios[0], str):
+                raise ValueError("Missing base64 audio payload.")
+            audio_bytes = base64.b64decode(audios[0], validate=True)
+            if not audio_bytes:
+                raise ValueError("Decoded audio payload is empty.")
+        except (ValueError, TypeError, AttributeError, binascii.Error) as exc:
+            raise SpeechProviderError("Speech synthesis provider returned an invalid audio payload.") from exc
+        return audio_bytes
+
+    def _base_url(self) -> str:
+        return self.settings.sarvam_base_url.rstrip("/")
+
+    def _headers(self) -> dict[str, str]:
+        if not self.is_configured:
+            raise SpeechServiceNotConfigured
+        return {
+            "api-subscription-key": self.settings.sarvam_api_key.get_secret_value(),
+        }
+
+    def _raise_for_status(self, response: httpx.Response, operation: str) -> None:
+        if response.status_code == 200:
+            return
+        if response.status_code == 402:
+            raise SpeechCreditsExhaustedError(f"{operation} provider credits exhausted.")
+        if response.status_code == 429:
+            raise SpeechRateLimitedError(f"{operation} provider rate limit exceeded.")
+        raise SpeechProviderError(f"{operation} provider returned an error.")
+
+    async def _post(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        files: dict[str, tuple[str, bytes, str]] | None = None,
+        data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        try:
+            if self.client is not None:
+                return await self.client.post(
+                    url,
+                    headers=headers,
+                    files=files,
+                    data=data,
+                    json=json_body,
+                    timeout=30,
+                )
+            async with httpx.AsyncClient(timeout=30) as client:
+                return await client.post(
+                    url,
+                    headers=headers,
+                    files=files,
+                    data=data,
+                    json=json_body,
                 )
         except httpx.HTTPError as exc:
             raise SpeechProviderError("Speech provider could not be reached.") from exc
