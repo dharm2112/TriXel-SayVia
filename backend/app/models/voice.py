@@ -40,6 +40,7 @@ class VoiceConversationSession(Base):
     locale: Mapped[str] = mapped_column(String(16), nullable=False)
     consent_acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     turns: Mapped[list[dict[str, str]]] = mapped_column(JSON, nullable=False, default=list)
+    booking_state: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

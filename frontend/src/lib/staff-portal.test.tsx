@@ -167,10 +167,10 @@ describe("FE-05: Staff Portal RBAC & prototype notices", () => {
     expect(html).not.toContain("Dr. Priya Patel");
   });
 
-  it("renders explicit prototype-only notices in StaffQueueView and StaffSettingsView", () => {
+  it("renders live StaffQueueView without fake tokens and prototype notice in StaffSettingsView", () => {
     const queueHtml = renderToStaticMarkup(<StaffQueueView />);
-    expect(queueHtml).toContain('role="note"');
-    expect(queueHtml).toContain("Queue persistence endpoints deferred");
+    expect(queueHtml).toContain("Live Queue &amp; Check-in Control");
+    expect(queueHtml).not.toContain("Ramesh Chandra Shah");
 
     const settingsHtml = renderToStaticMarkup(<StaffSettingsView />);
     expect(settingsHtml).toContain('role="note"');

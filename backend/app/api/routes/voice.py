@@ -26,6 +26,7 @@ from app.services.llm import (
     LocalOllamaLLMAdapter,
 )
 from app.services.orchestrator import orchestrate_voice_turn
+from app.services.voice_booking import handle_voice_booking_or_queue_turn
 from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
     AzureSpeechAdapter,
@@ -305,14 +306,29 @@ async def submit_voice_turn(
                 detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
             ) from exc
     try:
-        result = await orchestrate_voice_turn(
-            text=payload.text,
-            language=payload.language,
-            db=db,
-            settings=settings,
-            history=history,
-            llm_provider=llm,
-        )
+        updated_booking_state = None
+        if voice_session is not None:
+            booking_handled = await handle_voice_booking_or_queue_turn(
+                text=payload.text,
+                language=payload.language,
+                db=db,
+                settings=settings,
+                current_state=voice_session.booking_state,
+            )
+        else:
+            booking_handled = None
+
+        if booking_handled is not None:
+            result, updated_booking_state = booking_handled
+        else:
+            result = await orchestrate_voice_turn(
+                text=payload.text,
+                language=payload.language,
+                db=db,
+                settings=settings,
+                history=history,
+                llm_provider=llm,
+            )
         if voice_session is not None:
             record_voice_exchange(
                 db,
@@ -320,6 +336,7 @@ async def submit_voice_turn(
                 user_text=payload.text,
                 assistant_text=result.decision.response_text,
                 locale=payload.language,
+                booking_state=updated_booking_state,
             )
         return result
     except SQLAlchemyError as exc:

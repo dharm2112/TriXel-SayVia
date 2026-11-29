@@ -1,289 +1,304 @@
 "use client";
 
-import { useState } from "react";
-import { Check, Clock, Megaphone, Plus, UserX } from "lucide-react";
+import { useCallback, useContext, useEffect, useState } from "react";
+import { Activity, Check, Clock, Megaphone, RefreshCw, UserX } from "lucide-react";
 
-type QueueToken = {
-  id: string;
-  token: string;
-  patient_name: string;
-  department: string;
-  room: string;
-  status: "waiting" | "called" | "completed" | "no_show";
-  source: "appointment" | "walk_in";
-  time: string;
-};
+import { StaffWorkspaceContext } from "@/app/staff/staff-workspace";
+import {
+  connectQueueWebSocket,
+  type StaffQueueEntry,
+  type StaffQueueListResponse,
+} from "@/lib/queue-api";
 
 export function StaffQueueView() {
-  const [tokens, setTokens] = useState<QueueToken[]>([
-    { id: "q-1", token: "VC-201", patient_name: "Ramesh Chandra Shah", department: "General Medicine", room: "Room 101", status: "called", source: "appointment", time: "09:40 AM" },
-    { id: "q-2", token: "VC-202", patient_name: "Kavita M. Patel", department: "Cardiology", room: "Room 102", status: "waiting", source: "appointment", time: "09:45 AM" },
-    { id: "q-3", token: "W-101", patient_name: "Walk-in Patient A", department: "General Medicine", room: "Room 101", status: "waiting", source: "walk_in", time: "09:50 AM" },
-    { id: "q-4", token: "VC-203", patient_name: "Arjun Verma", department: "Orthopedics", room: "Room 104", status: "waiting", source: "appointment", time: "10:00 AM" },
-  ]);
+  const workspace = useContext(StaffWorkspaceContext);
+  const [entries, setEntries] = useState<StaffQueueEntry[]>([]);
+  const [currentServing, setCurrentServing] = useState<string | null>(null);
+  const [waitingCount, setWaitingCount] = useState<number>(0);
+  const [queueDate, setQueueDate] = useState<string>(
+    () => new Date().toISOString().slice(0, 10),
+  );
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [isWalkInModalOpen, setIsWalkInModalOpen] = useState(false);
-  const [walkInDept, setWalkInDept] = useState("General Medicine");
-  const [auditReasonModal, setAuditReasonModal] = useState<{ tokenId: string; nextStatus: "completed" | "no_show" } | null>(null);
-  const [auditReason, setAuditReason] = useState("");
+  const loadQueue = useCallback(async () => {
+    if (!workspace?.hospitalId) return;
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      const data = await workspace.request<StaffQueueListResponse>(
+        `/api/v1/staff/queue?date=${encodeURIComponent(queueDate)}`,
+        { method: "GET" },
+      );
+      setEntries(data.entries);
+      setCurrentServing(data.current_serving_token);
+      setWaitingCount(data.waiting_count);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not load live queue.");
+    } finally {
+      setLoading(false);
+    }
+  }, [workspace, queueDate]);
 
-  const handleCallNext = (id: string) => {
-    setTokens((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: "called" } : t)),
-    );
-  };
-
-  const handleCreateWalkIn = (e: React.FormEvent) => {
-    e.preventDefault();
-    const nextNum = 102 + tokens.filter((t) => t.source === "walk_in").length;
-    const newToken: QueueToken = {
-      id: `q-${Date.now()}`,
-      token: `W-${nextNum}`,
-      patient_name: `Walk-in Patient (${walkInDept})`,
-      department: walkInDept,
-      room: walkInDept === "Cardiology" ? "Room 102" : "Room 101",
-      status: "waiting",
-      source: "walk_in",
-      time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }),
+  useEffect(() => {
+    if (!workspace?.hospitalId) return;
+    let active = true;
+    workspace
+      .request<StaffQueueListResponse>(
+        `/api/v1/staff/queue?date=${encodeURIComponent(queueDate)}`,
+        { method: "GET" },
+      )
+      .then((data) => {
+        if (!active) return;
+        setEntries(data.entries);
+        setCurrentServing(data.current_serving_token);
+        setWaitingCount(data.waiting_count);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setErrorMessage(err instanceof Error ? err.message : "Could not load live queue.");
+      });
+    return () => {
+      active = false;
     };
+  }, [workspace, queueDate]);
 
-    setTokens([...tokens, newToken]);
-    setIsWalkInModalOpen(false);
+  useEffect(() => {
+    const disconnect = connectQueueWebSocket(() => {
+      void loadQueue();
+    });
+    return disconnect;
+  }, [loadQueue]);
+
+  const handleCallNext = async () => {
+    if (!workspace) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await workspace.request<{ token_number: string }>(
+        "/api/v1/staff/queue/call-next",
+        {
+          method: "POST",
+          body: JSON.stringify({ queue_date: queueDate }),
+        },
+      );
+      setStatusMessage(`Called next patient: ${res.token_number}`);
+      await loadQueue();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "No waiting patients in queue.");
+    }
   };
 
-  const handleConfirmStatusChange = () => {
-    if (!auditReasonModal) return;
-    setTokens((prev) =>
-      prev.map((t) =>
-        t.id === auditReasonModal.tokenId ? { ...t, status: auditReasonModal.nextStatus } : t,
-      ),
-    );
-    setAuditReasonModal(null);
-    setAuditReason("");
+  const handleUpdateStatus = async (
+    entryId: string,
+    status: "called" | "serving" | "completed" | "no_show" | "cancelled",
+  ) => {
+    if (!workspace) return;
+    setBusyId(entryId);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const res = await workspace.request<{ token_number: string; status: string }>(
+        `/api/v1/staff/queue/${entryId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        },
+      );
+      setStatusMessage(`Token ${res.token_number} updated to ${res.status}.`);
+      await loadQueue();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not update queue status.");
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const waitingTokens = tokens.filter((t) => t.status === "waiting");
-  const calledTokens = tokens.filter((t) => t.status === "called");
+  const waitingEntries = entries.filter((e) => e.status === "waiting");
+  const activeEntries = entries.filter((e) => e.status === "called" || e.status === "serving");
+  const completedEntries = entries.filter(
+    (e) => e.status === "completed" || e.status === "no_show" || e.status === "cancelled",
+  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Top Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">Queue & Check-in Control</h1>
-          <p className="text-sm text-slate-500">Coordinate appointment check-ins and walk-in tokens without automated clinical priority</p>
-          <div
-            role="note"
-            className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600"
+          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+            Live Queue &amp; Check-in Control
+          </h1>
+          <p className="text-sm text-slate-500">
+            Real-time patient queue synchronized with voice &amp; staff bookings
+          </p>
+          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+            <Activity className="w-3.5 h-3.5 text-emerald-600" />
+            <span>
+              Now Serving: <strong className="font-mono">{currentServing || "—"}</strong> ·{" "}
+              {waitingCount} waiting
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            aria-label="Queue date"
+            value={queueDate}
+            onChange={(e) => setQueueDate(e.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium text-slate-800"
+          />
+          <button
+            type="button"
+            onClick={() => void loadQueue()}
+            disabled={loading}
+            className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm flex items-center gap-1.5"
           >
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-            <span>Roadmap Status: Queue persistence endpoints deferred in Backend Stage 2 · Interactive client preview active</span>
-          </div>
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCallNext()}
+            disabled={waitingEntries.length === 0}
+            className="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm shadow-xs transition-all flex items-center gap-2"
+          >
+            <Megaphone className="w-4 h-4" />
+            <span>Call Next Patient</span>
+          </button>
         </div>
-
-        <button
-          onClick={() => setIsWalkInModalOpen(true)}
-          className="px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs transition-all flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Issue New Walk-In Token</span>
-        </button>
       </div>
 
-      {/* Main Grid: Waiting vs Called */}
+      {statusMessage && (
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">
+          {statusMessage}
+        </div>
+      )}
+      {errorMessage && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-900">
+          {errorMessage}
+        </div>
+      )}
+
       <div className="grid lg:grid-cols-2 gap-6">
-        {/* Waiting List */}
-        <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-              <h2 className="text-lg font-bold text-slate-900">Waiting Patients ({waitingTokens.length})</h2>
-            </div>
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-600" />
+              <span>Waiting Queue ({waitingEntries.length})</span>
+            </h2>
           </div>
 
-          <div className="space-y-3">
-            {waitingTokens.map((t) => (
-              <div
-                key={t.id}
-                className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white transition-all flex items-center justify-between gap-3"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xl font-black text-slate-900">{t.token}</span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 font-mono">
-                      {t.source}
-                    </span>
-                  </div>
-                  <p className="text-sm font-semibold text-slate-800 mt-1">{t.patient_name}</p>
-                  <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                    <Clock className="w-3 h-3 text-slate-400" />
-                    <span>{t.department} · {t.room} · Checked in at {t.time}</span>
-                  </p>
-                </div>
-
-                <button
-                  onClick={() => handleCallNext(t.id)}
-                  className="px-4 py-2.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-xs shadow-xs min-h-[44px] flex items-center gap-1.5"
+          {waitingEntries.length === 0 ? (
+            <p className="text-sm text-slate-500 py-6 text-center">
+              No patients currently waiting for {queueDate}.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {waitingEntries.map((entry) => (
+                <li
+                  key={entry.queue_entry_id}
+                  className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3"
                 >
-                  <Megaphone className="w-3.5 h-3.5" />
-                  <span>Call Next</span>
-                </button>
-              </div>
-            ))}
-          </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-black text-base text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded-lg border border-teal-200">
+                        {entry.token_number}
+                      </span>
+                      <span className="font-bold text-slate-900 text-sm">{entry.patient_name}</span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {entry.department_name} · {entry.doctor_name}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === entry.queue_entry_id}
+                    onClick={() => void handleUpdateStatus(entry.queue_entry_id, "called")}
+                    className="px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+                  >
+                    Call
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
-        {/* Called / Active in Consultation */}
-        <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-              <h2 className="text-lg font-bold text-slate-900">Now Consulting ({calledTokens.length})</h2>
-            </div>
-          </div>
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-4">
+          <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+            <Megaphone className="w-4 h-4 text-teal-700" />
+            <span>Called / Currently Serving ({activeEntries.length})</span>
+          </h2>
 
-          <div className="space-y-3">
-            {calledTokens.map((t) => (
-              <div
-                key={t.id}
-                className="p-4 rounded-xl border-2 border-emerald-300 bg-emerald-50/40 flex items-center justify-between gap-3"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-2xl font-black text-emerald-900">{t.token}</span>
-                    <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md">
-                      In Room {t.room}
-                    </span>
+          {activeEntries.length === 0 ? (
+            <p className="text-sm text-slate-500 py-6 text-center">
+              No patient is currently called or serving.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {activeEntries.map((entry) => (
+                <li
+                  key={entry.queue_entry_id}
+                  className="p-4 rounded-xl border border-teal-200 bg-teal-50/40 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-black text-base text-teal-900 bg-white px-2.5 py-0.5 rounded-lg border border-teal-300">
+                        {entry.token_number}
+                      </span>
+                      <span className="font-bold text-slate-900 text-sm">{entry.patient_name}</span>
+                      <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {entry.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {entry.department_name} · {entry.doctor_name}
+                    </p>
                   </div>
-                  <p className="text-sm font-bold text-slate-900 mt-1">{t.patient_name}</p>
-                  <p className="text-xs text-slate-600">{t.department}</p>
-                </div>
+                  <div className="flex items-center gap-2">
+                    {entry.status === "called" && (
+                      <button
+                        type="button"
+                        disabled={busyId === entry.queue_entry_id}
+                        onClick={() => void handleUpdateStatus(entry.queue_entry_id, "serving")}
+                        className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold"
+                      >
+                        Serve
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyId === entry.queue_entry_id}
+                      onClick={() => void handleUpdateStatus(entry.queue_entry_id, "completed")}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Complete</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === entry.queue_entry_id}
+                      onClick={() => void handleUpdateStatus(entry.queue_entry_id, "no_show")}
+                      className="px-3 py-1.5 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold flex items-center gap-1"
+                    >
+                      <UserX className="w-3.5 h-3.5" />
+                      <span>No Show</span>
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
 
-                <div className="flex flex-col gap-1.5">
-                  <button
-                    onClick={() => setAuditReasonModal({ tokenId: t.id, nextStatus: "completed" })}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Done</span>
-                  </button>
-                  <button
-                    onClick={() => setAuditReasonModal({ tokenId: t.id, nextStatus: "no_show" })}
-                    className="px-3.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-600 font-bold text-xs flex items-center gap-1"
-                  >
-                    <UserX className="w-3.5 h-3.5" />
-                    <span>No-Show</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          {completedEntries.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
+              Completed / Closed today: {completedEntries.length}
+            </div>
+          )}
         </div>
       </div>
-
-      {/* Walk-in Modal */}
-      {isWalkInModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="walkin-dialog-title"
-        >
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 animate-in zoom-in-95">
-            <h3 id="walkin-dialog-title" className="text-xl font-bold text-slate-900">
-              Issue Walk-in Queue Token
-            </h3>
-            <p className="text-xs text-slate-500 font-medium">
-              Creates a synthetic queue token for unscheduled outpatients. Fictional demo token.
-            </p>
-            <form onSubmit={handleCreateWalkIn} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="staff-walkin-dept"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
-                >
-                  Department
-                </label>
-                <select
-                  id="staff-walkin-dept"
-                  value={walkInDept}
-                  onChange={(e) => setWalkInDept(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
-                >
-                  <option value="General Medicine">General Medicine</option>
-                  <option value="Cardiology">Cardiology</option>
-                  <option value="Orthopedics">Orthopedics</option>
-                  <option value="Pediatrics">Pediatrics</option>
-                </select>
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsWalkInModalOpen(false)}
-                  className="flex-1 py-3 rounded-xl border border-slate-300 font-bold text-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs"
-                >
-                  Generate Token
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Audit Reason Modal for Queue Changes */}
-      {auditReasonModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="queue-audit-dialog-title"
-        >
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 animate-in zoom-in-95">
-            <h3 id="queue-audit-dialog-title" className="text-lg font-bold text-slate-900">
-              Record Operational Change Reason
-            </h3>
-            <p className="text-xs text-slate-600 font-medium">
-              Hospital audit requirements: Please provide a safe operational reason code for updating this token to <strong>{auditReasonModal.nextStatus}</strong>.
-            </p>
-            <div>
-              <label htmlFor="staff-queue-audit-reason" className="sr-only">
-                Operational change reason
-              </label>
-              <input
-                id="staff-queue-audit-reason"
-                type="text"
-                required
-                value={auditReason}
-                onChange={(e) => setAuditReason(e.target.value)}
-                placeholder="e.g., consultation concluded, or patient departed"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-              />
-            </div>
-            <div className="flex gap-3 pt-2">
-              <button
-                onClick={() => setAuditReasonModal(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 font-bold text-sm"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmStatusChange}
-                disabled={!auditReason.trim()}
-                className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white font-bold text-sm"
-              >
-                Save & Audit
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

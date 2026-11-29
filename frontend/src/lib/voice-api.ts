@@ -135,12 +135,17 @@ export async function transcribeVoiceAudio(params: {
   return (body as { text: string }).text.trim();
 }
 
-export async function submitVoiceTurn(params: {
+export interface DetailedVoiceTurnResult {
+  reply: AssistantReply;
+  bookingMetadata: Record<string, unknown> | null;
+}
+
+export async function submitVoiceTurnDetailed(params: {
   text: string;
   language: VoiceLanguage;
   sessionToken?: string | null;
   signal?: AbortSignal;
-}): Promise<AssistantReply> {
+}): Promise<DetailedVoiceTurnResult> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -192,7 +197,20 @@ export async function submitVoiceTurn(params: {
     );
   }
 
-  return toAssistantReply(parsed.data);
+  return {
+    reply: toAssistantReply(parsed.data),
+    bookingMetadata: parsed.data.booking_metadata ?? null,
+  };
+}
+
+export async function submitVoiceTurn(params: {
+  text: string;
+  language: VoiceLanguage;
+  sessionToken?: string | null;
+  signal?: AbortSignal;
+}): Promise<AssistantReply> {
+  const { reply } = await submitVoiceTurnDetailed(params);
+  return reply;
 }
 
 export async function synthesizeVoiceAudio(params: {

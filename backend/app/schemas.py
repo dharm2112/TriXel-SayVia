@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -692,3 +692,4 @@ class AssistantTurnResult(BaseModel):
     decision: AssistantDecision
     source_references: list[SourceReference] = Field(default_factory=list)
     execution_status: ExecutionStatus
+    booking_metadata: dict[str, Any] | None = None

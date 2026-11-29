@@ -42,6 +42,7 @@ export const AssistantTurnResultSchema = z.object({
   }),
   source_references: z.array(SourceReferenceSchema).default([]),
   execution_status: z.string(),
+  booking_metadata: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
 export type AssistantTurnResult = z.infer<typeof AssistantTurnResultSchema>;

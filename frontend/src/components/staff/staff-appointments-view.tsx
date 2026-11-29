@@ -14,7 +14,15 @@ export function StaffAppointmentsView() {
 
   const [selectedDept, setSelectedDept] = useState("all");
   const [selectedDoctor, setSelectedDoctor] = useState("all");
-  const [selectedDate, setSelectedDate] = useState("2026-11-28");
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [showManageCatalog, setShowManageCatalog] = useState(false);
+  const [newDocName, setNewDocName] = useState("");
+  const [newDocSpecialty, setNewDocSpecialty] = useState("");
+  const [newDocSummary, setNewDocSummary] = useState("");
+  const [newDocDeptId, setNewDocDeptId] = useState("");
+  const [slotDocId, setSlotDocId] = useState("");
+  const [slotStart, setSlotStart] = useState("");
+  const [slotEnd, setSlotEnd] = useState("");
   const [cancelModalApt, setCancelModalApt] = useState<Appointment | null>(null);
   const [options, setOptions] = useState<AppointmentOptions>({
     departments: [],
@@ -173,7 +181,144 @@ export function StaffAppointmentsView() {
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Outpatient Appointments</h1>
           <p className="text-sm text-slate-500">Persisted schedule rows, check-in, and atomic status transitions</p>
         </div>
+        <button
+          type="button"
+          onClick={() => setShowManageCatalog((v) => !v)}
+          className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-xs"
+        >
+          {showManageCatalog ? "Hide Doctor & Slot Manager" : "Manage Doctors & Slots"}
+        </button>
       </div>
+
+      {showManageCatalog && (
+        <div className="grid md:grid-cols-2 gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!hospitalId) return;
+              const deptId = newDocDeptId || options.departments[0]?.department_id;
+              if (!deptId) return;
+              try {
+                await request("/api/v1/staff/doctors", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    department_id: deptId,
+                    display_name: newDocName,
+                    specialty: newDocSpecialty,
+                    profile_summary: newDocSummary || `${newDocSpecialty} specialist.`,
+                  }),
+                });
+                setStatusMessage(`Added doctor ${newDocName}.`);
+                setNewDocName("");
+                setNewDocSpecialty("");
+                setNewDocSummary("");
+                const opts = await request<AppointmentOptions>("/api/v1/staff/appointment-options");
+                setOptions(opts);
+              } catch (err) {
+                setStatusMessage(err instanceof Error ? err.message : "Could not add doctor.");
+              }
+            }}
+            className="space-y-2.5 bg-white p-4 rounded-xl border border-slate-200"
+          >
+            <h2 className="text-sm font-black text-slate-900">Add Doctor</h2>
+            <select
+              value={newDocDeptId || options.departments[0]?.department_id || ""}
+              onChange={(e) => setNewDocDeptId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+            >
+              {options.departments.map((d) => (
+                <option key={d.department_id} value={d.department_id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              required
+              placeholder="Doctor name (e.g. Dr. Kavita Shah)"
+              value={newDocName}
+              onChange={(e) => setNewDocName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Specialization (e.g. Cardiology)"
+              value={newDocSpecialty}
+              onChange={(e) => setNewDocSpecialty(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+            >
+              Save Doctor
+            </button>
+          </form>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!hospitalId) return;
+              const docId = slotDocId || options.doctors[0]?.doctor_id;
+              if (!docId || !slotStart || !slotEnd) return;
+              try {
+                await request("/api/v1/staff/appointment-slots", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    doctor_id: docId,
+                    starts_at: new Date(slotStart).toISOString(),
+                    ends_at: new Date(slotEnd).toISOString(),
+                  }),
+                });
+                setStatusMessage("Added available appointment slot.");
+                setSlotStart("");
+                setSlotEnd("");
+              } catch (err) {
+                setStatusMessage(err instanceof Error ? err.message : "Could not add slot.");
+              }
+            }}
+            className="space-y-2.5 bg-white p-4 rounded-xl border border-slate-200"
+          >
+            <h2 className="text-sm font-black text-slate-900">Add Available Slot</h2>
+            <select
+              value={slotDocId || options.doctors[0]?.doctor_id || ""}
+              onChange={(e) => setSlotDocId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+            >
+              {options.doctors.map((doc) => (
+                <option key={doc.doctor_id} value={doc.doctor_id}>
+                  {doc.display_name} ({doc.specialty})
+                </option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="datetime-local"
+                required
+                aria-label="Slot start"
+                value={slotStart}
+                onChange={(e) => setSlotStart(e.target.value)}
+                className="px-2 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+              <input
+                type="datetime-local"
+                required
+                aria-label="Slot end"
+                value={slotEnd}
+                onChange={(e) => setSlotEnd(e.target.value)}
+                className="px-2 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+            >
+              Add Slot
+            </button>
+          </form>
+        </div>
+      )}
 
       {statusMessage && (
         <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold flex items-center justify-between">

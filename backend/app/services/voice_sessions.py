@@ -137,6 +137,7 @@ def record_voice_exchange(
     user_text: str,
     assistant_text: str,
     locale: AssistantLanguage,
+    booking_state: dict[str, object] | None = None,
     now: datetime | None = None,
 ) -> None:
     current_time = now or datetime.now(timezone.utc)
@@ -148,6 +149,8 @@ def record_voice_exchange(
     if len(turns) > MAX_SESSION_TURNS:
         turns = turns[-MAX_SESSION_TURNS:]
     session.turns = turns
+    if booking_state is not None:
+        session.booking_state = booking_state
     session.locale = locale.value
     session.last_used_at = current_time
     db.add(session)

@@ -27,6 +27,7 @@ from app.schemas import (
     DoctorOption,
 )
 from app.services.audit import record_audit_event
+from app.services.queue import allocate_queue_entry
 
 router = APIRouter(prefix="/staff", tags=["staff appointments"])
 
@@ -330,6 +331,15 @@ def book_appointment(
             detail={"code": "SLOT_UNAVAILABLE", "message": "That appointment time is no longer available."},
         ) from exc
 
+    queue_date = _as_utc(slot.starts_at).astimezone(ZoneInfo(context.hospital.timezone)).date()
+    queue_entry = allocate_queue_entry(
+        db,
+        hospital_id=hospital_id,
+        appointment_id=appointment.appointment_id,
+        doctor_id=body.doctor_id,
+        patient_id=patient.patient_id,
+        queue_date=queue_date,
+    )
     record_audit_event(
         db,
         "appointment.booked",
@@ -338,7 +348,7 @@ def book_appointment(
         actor_user_id=context.user.user_id,
         target_type="appointment",
         target_id=appointment.appointment_id,
-        details={"status": AppointmentStatus.SCHEDULED.value},
+        details={"status": AppointmentStatus.SCHEDULED.value, "token_number": queue_entry.token_number},
         commit=False,
     )
     db.commit()

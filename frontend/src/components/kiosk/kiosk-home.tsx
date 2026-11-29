@@ -24,11 +24,12 @@ import { animatePageEntrance, animateStaggerCards } from "@/lib/motion";
 import {
   clearVoiceSession,
   createVoiceSession,
-  submitVoiceTurn,
+  submitVoiceTurnDetailed,
   synthesizeVoiceAudio,
   transcribeVoiceAudio,
   VoiceApiError,
 } from "@/lib/voice-api";
+import { connectQueueWebSocket } from "@/lib/queue-api";
 import {
   convertRecordingToWav,
   type AssistantReply,
@@ -58,6 +59,8 @@ export function KioskHome({
   const [transcript, setTranscript] = useState("");
   const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null);
   const [hasAudioConsent, setHasAudioConsent] = useState(false);
+  const [bookingMeta, setBookingMeta] = useState<Record<string, unknown> | null>(null);
+  const [liveServingToken, setLiveServingToken] = useState<string | null>(null);
   const [textInput, setTextInput] = useState("");
   const [isMuted, setIsMuted] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
@@ -179,7 +182,7 @@ export function KioskHome({
 
       try {
         const sessionToken = await ensureSessionToken();
-        const reply = await submitVoiceTurn({
+        const { reply, bookingMetadata } = await submitVoiceTurnDetailed({
           text: cleanQuery,
           language,
           sessionToken,
@@ -188,6 +191,7 @@ export function KioskHome({
         if (sessionGeneration !== sessionGenerationRef.current) return;
 
         setAssistantReply(reply);
+        if (bookingMetadata) setBookingMeta(bookingMetadata);
         if (reply.kind === "human_help") {
           onEmergencyClick();
         }
@@ -286,7 +290,40 @@ export function KioskHome({
     ],
   };
 
+  useEffect(() => {
+    const disconnect = connectQueueWebSocket((snapshot) => {
+      setLiveServingToken(snapshot.current_serving_token);
+    });
+    return disconnect;
+  }, []);
+
+  const triggerWelcomeGreeting = () => {
+    if (assistantReply || transcript) return;
+    const welcomeText =
+      language === "hi-IN"
+        ? "नमस्ते! हमारे अस्पताल में आपका स्वागत है। आज मैं आपकी क्या मदद कर सकता हूँ?"
+        : language === "gu-IN"
+          ? "નમસ્તે! અમારી હોસ્પિટલમાં તમારું સ્વાગત છે. આજે હું તમને કેવી રીતે મદદ કરી શકું?"
+          : "Hello! Welcome to our hospital. How can I help you today?";
+    const welcomeReply: AssistantReply = {
+      kind: "answer",
+      text: welcomeText,
+      language,
+      source: "VoiceCare Welcome",
+    };
+    setAssistantReply(welcomeReply);
+    void playSynthesizedReply(welcomeReply, sessionGenerationRef.current);
+  };
+
   const handleToggleVoice = async () => {
+    // Barge-in: interrupt current TTS playback if user taps mic while speaking
+    if (voiceState === "speaking") {
+      audioAbortRef.current?.abort();
+      audioRef.current?.pause();
+      speechAudio.stop();
+      setVoiceState("idle");
+    }
+
     if (voiceState === "listening") {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
@@ -310,7 +347,9 @@ export function KioskHome({
       typeof MediaRecorder === "undefined"
     ) {
       setVoiceState("error");
-      setStatusMessage("Microphone recording is unavailable here. Please type your question below.");
+      setStatusMessage(
+        "Microphone access is required for voice-only appointment booking. Please allow microphone permission in your browser.",
+      );
       return;
     }
 
@@ -362,7 +401,9 @@ export function KioskHome({
     } catch {
       if (recordingGeneration === recordingGenerationRef.current) {
         setVoiceState("error");
-        setStatusMessage("Could not access microphone. Check permission or use text input.");
+        setStatusMessage(
+          "Microphone access was denied or unavailable. Voice-only appointment booking requires microphone access.",
+        );
         stopStream();
       }
     }
@@ -616,6 +657,20 @@ export function KioskHome({
               <p className="text-base sm:text-lg font-semibold text-teal-50 leading-relaxed">
                 {assistantReply.text}
               </p>
+              {typeof bookingMeta?.last_token_number === "string" && (
+                <div className="mt-3 rounded-xl bg-emerald-500/15 border border-emerald-300/30 p-3 text-xs text-emerald-50 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong className="font-mono text-sm">Token {bookingMeta.last_token_number}</strong>
+                    {typeof bookingMeta.doctor_name === "string" ? ` · ${bookingMeta.doctor_name}` : ""}
+                    {typeof bookingMeta.slot_label === "string" ? ` · ${bookingMeta.slot_label}` : ""}
+                  </span>
+                  {liveServingToken && (
+                    <span className="font-mono text-[11px] bg-emerald-950/50 px-2 py-0.5 rounded">
+                      Now Serving: {liveServingToken}
+                    </span>
+                  )}
+                </div>
+              )}
               {assistantReply.kind === "human_help" && (
                 <div className="mt-3">
                   <a
@@ -665,7 +720,11 @@ export function KioskHome({
               id="kiosk-voice-consent"
               type="checkbox"
               checked={hasAudioConsent}
-              onChange={(e) => setHasAudioConsent(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setHasAudioConsent(checked);
+                if (checked) triggerWelcomeGreeting();
+              }}
               className="rounded text-teal-500 focus:ring-teal-400"
             />
             <span>{t.consentCheckbox}</span>

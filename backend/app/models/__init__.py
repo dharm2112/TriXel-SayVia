@@ -4,6 +4,7 @@ from app.models.hospital import Hospital
 from app.models.identity import AuditEvent, HospitalMembership, StaffSession, StaffUser
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.patient import Appointment, AppointmentSlot, Patient
+from app.models.queue import QueueEntry
 from app.models.voice import VoiceConversationSession
 
 __all__ = [
@@ -20,6 +21,7 @@ __all__ = [
     "Location",
     "NavigationEdge",
     "Patient",
+    "QueueEntry",
     "StaffSession",
     "StaffUser",
     "VoiceConversationSession",
