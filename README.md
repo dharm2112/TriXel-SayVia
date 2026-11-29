@@ -1,6 +1,70 @@
 # VoiceCare
 
-VoiceCare is a multilingual, voice-first hospital assistance and operations prototype for patients and hospital teams in India. It is designed to make verified hospital information and workflows easier to access while keeping staff in control of consequential decisions.
+VoiceCare is a multilingual (`en-IN`, `hi-IN`, `gu-IN`), voice-first hospital assistance and operations platform for patients and hospital teams in India. It combines a Next.js kiosk & staff portal with a FastAPI backend, Neon/PostgreSQL database, Sarvam STT/TTS, Groq primary LLM, Gemini fallback LLM, and approved-knowledge/website RAG.
+
+## Quick Start: How to Run the Project
+
+### Prerequisites
+- **Node.js** `20.9+`
+- **Python** `3.12+` and **[uv](https://docs.astral.sh/uv/)**
+- **Database:** Neon PostgreSQL (`DATABASE_URL` & `DATABASE_URL_UNPOOLED` via `neon deploy`) or local PostgreSQL `17+`
+
+### 1. Configure Environment (`.env`)
+Copy `.env.example` to `.env` in the repository root and configure:
+- **Database:** `DATABASE_URL` (pooled Neon URL or local `postgresql+psycopg://...`) and optional `DATABASE_URL_UNPOOLED` (direct Neon URL for Alembic migrations).
+- **Local Dev Auth:** `APP_ENV=development`, `AUTH_MODE=development`, `SESSION_COOKIE_SECURE=false`, and a 32+ char `SESSION_SECRET`.
+- **AI Providers (backend-only):**
+  - `SPEECH_PROVIDER=sarvam`, `SARVAM_API_KEY`, `SARVAM_STT_MODEL=saaras:v4`, `SARVAM_TTS_MODEL=bulbul:v4-flash`, `SARVAM_TTS_SPEAKER=kavya_hi_conversational`
+  - `LLM_PROVIDER=groq`, `GROQ_API_KEY`, `GROQ_MODEL=qwen/qwen3.8-27b`
+  - `LLM_FALLBACK_PROVIDER=gemini`, `GOOGLE_API_KEY`, `GEMINI_MODEL=gemini-2.5-flash`
+
+*(Never commit `.env` or put provider/database secrets in `NEXT_PUBLIC_*` variables.)*
+
+### 2. Run Migrations, Seed Demo Data, and Start Backend
+From the repository root in PowerShell:
+
+```powershell
+Set-Location backend
+uv sync --locked --extra dev
+uv run alembic upgrade head
+uv run python -m app.seed
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+- API & Swagger docs: `http://127.0.0.1:8000/docs`
+- Health check: `http://127.0.0.1:8000/api/v1/health/ready`
+
+### 3. Start Frontend (Next.js)
+In a second PowerShell terminal from the repository root:
+
+```powershell
+Set-Location frontend
+npm ci
+$env:API_BASE_URL = "http://127.0.0.1:8000"
+npm run dev
+```
+
+- **Patient Kiosk:** `http://localhost:3000/`
+- **Voice/Text Assistant:** `http://localhost:3000/assistant`
+- **Staff Portal (Dev Login):** `http://localhost:3000/staff` (`/staff/patients`, `/staff/appointments`)
+
+*(Browser requests use the Next.js same-origin runtime proxy at `/api/v1/[...path]` and `/api/navigation/route`, which forwards to `API_BASE_URL`.)*
+
+### 4. Run Tests & Production Build
+```powershell
+# Backend (98 tests; set POSTGRES_TEST_DATABASE_URL to a disposable voicecare_test DB to include PG integration tests)
+Set-Location backend
+uv run pytest -v
+
+# Frontend
+Set-Location frontend
+npm test
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+---
 
 ## Project status
 
@@ -106,7 +170,7 @@ $env:API_BASE_URL = "http://localhost:8000"
 npm run dev
 ```
 
-Open `http://localhost:3000` for the public fictional directory/navigation experience, `http://localhost:3000/staff` for the staff portal, or the patient and appointment workflows at `/staff/patients` and `/staff/appointments` after staff sign-in. Set `NEXT_PUBLIC_API_BASE_URL` as well as `API_BASE_URL` so client-side staff pages can reach the backend:
+Open `http://localhost:3000` for the public fictional directory/navigation experience, `http://localhost:3000/staff` for the staff portal, or the patient and appointment workflows at `/staff/patients` and `/staff/appointments` after staff sign-in. Ensure `API_BASE_URL` is set (`http://127.0.0.1:8000`) so the Next.js same-origin proxy (`/api/v1/[...path]`) reaches the backend:
 
 ```powershell
 $env:NEXT_PUBLIC_API_BASE_URL = "http://localhost:8000"
