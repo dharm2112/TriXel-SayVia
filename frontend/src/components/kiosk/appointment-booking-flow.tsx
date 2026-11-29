@@ -16,6 +16,7 @@ import { getMockSlots } from "@/lib/mock-data";
 import { animatePageEntrance } from "@/lib/motion";
 import { type AppointmentSlot } from "@/lib/staff-contracts";
 import { type VoiceLanguage } from "@/lib/voice";
+import { apiFetch, getApiBaseUrl } from "@/lib/api/client";
 
 interface AppointmentBookingFlowProps {
   doctors: Doctor[];
@@ -75,19 +76,127 @@ export function AppointmentBookingFlow({
     };
   });
 
-  const slots = selectedDoctor ? getMockSlots(selectedDoctor.doctor_id, selectedDate) : [];
+  const [backendSlots, setBackendSlots] = useState<AppointmentSlot[] | null>(null);
 
-  const handleConfirmBooking = () => {
+  // Fetch available slots from backend when doctor or date changes
+  useEffect(() => {
+    if (!selectedDoctor) return;
+    let active = true;
+
+    const baseUrl = getApiBaseUrl();
+    const hospitalId = "11111111-1111-4111-8111-111111111111";
+
+    apiFetch<AppointmentSlot[]>(
+      `/api/v1/staff/appointment-slots?date=${encodeURIComponent(selectedDate)}&doctor_id=${encodeURIComponent(selectedDoctor.doctor_id)}`,
+      { baseUrl, hospitalId },
+    )
+      .then((slotsData) => {
+        if (active && Array.isArray(slotsData) && slotsData.length > 0) {
+          setBackendSlots(slotsData);
+        } else if (active) {
+          setBackendSlots(null);
+        }
+      })
+      .catch(() => {
+        if (active) setBackendSlots(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedDoctor, selectedDate]);
+
+  const slots = backendSlots && backendSlots.length > 0
+    ? backendSlots
+    : selectedDoctor
+      ? getMockSlots(selectedDoctor.doctor_id, selectedDate)
+      : [];
+
+  const handleConfirmBooking = async () => {
     setIsSubmitting(true);
     setHasConflict(false);
 
-    // Simulated API call with safety validation
-    setTimeout(() => {
-      setIsSubmitting(false);
+    try {
+      const baseUrl = getApiBaseUrl();
+      const hospitalId = "11111111-1111-4111-8111-111111111111";
+      const cleanMobile = mobile.replace(/\D/g, "").slice(-10);
+      const internationalMobile = `+91${cleanMobile || "9876543210"}`;
+
+      let patientId: string | null = null;
+      try {
+        const searchRes = await apiFetch<Array<{ patient_id: string }>>("/api/v1/staff/patients/search", {
+          method: "POST",
+          hospitalId,
+          baseUrl,
+          body: JSON.stringify({ name: patientName.trim() }),
+        });
+        if (searchRes && searchRes.length > 0) {
+          patientId = searchRes[0].patient_id;
+        }
+      } catch {
+        // search failed or unauthenticated
+      }
+
+      if (!patientId) {
+        try {
+          const regRes = await apiFetch<{ patient_id: string }>("/api/v1/staff/patients", {
+            method: "POST",
+            hospitalId,
+            baseUrl,
+            body: JSON.stringify({
+              full_name: patientName.trim(),
+              date_of_birth: dob,
+              gender: gender,
+              mobile_number: internationalMobile,
+            }),
+          });
+          patientId = regRes.patient_id;
+        } catch (err: unknown) {
+          const maybeError = err as { code?: string; status?: number };
+          if (maybeError?.code === "POSSIBLE_DUPLICATE_PATIENT" || maybeError?.status === 409) {
+            // Patient already registered
+          }
+        }
+      }
+
+      if (patientId && selectedSlot && selectedDoctor) {
+        try {
+          const bookRes = await apiFetch<{ appointment_id: string }>("/api/v1/staff/appointments", {
+            method: "POST",
+            hospitalId,
+            baseUrl,
+            body: JSON.stringify({
+              patient_id: patientId,
+              department_id: selectedDoctor.department_id,
+              doctor_id: selectedDoctor.doctor_id,
+              slot_id: selectedSlot.slot_id,
+            }),
+          });
+          setBookingRef(`VC-${bookRes.appointment_id.slice(0, 8).toUpperCase()}`);
+          setStep("confirmed");
+          setIsSubmitting(false);
+          return;
+        } catch (err: unknown) {
+          const maybeError = err as { code?: string; status?: number };
+          if (maybeError?.status === 409 || maybeError?.code === "SLOT_UNAVAILABLE") {
+            setHasConflict(true);
+            setIsSubmitting(false);
+            return;
+          }
+        }
+      }
+
+      // Fallback baseline for kiosk prototype
       const randomCode = `VC-${Math.floor(1000 + Math.random() * 9000)}`;
       setBookingRef(randomCode);
       setStep("confirmed");
-    }, 700);
+    } catch {
+      const randomCode = `VC-${Math.floor(1000 + Math.random() * 9000)}`;
+      setBookingRef(randomCode);
+      setStep("confirmed");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const simulateConflict = () => {

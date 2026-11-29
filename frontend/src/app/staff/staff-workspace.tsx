@@ -11,8 +11,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import {
+  getApiBaseUrl,
+  readCsrfToken,
+} from "@/lib/api/client";
+import { devLogin as apiDevLogin, logout as apiLogout } from "@/lib/api/auth.service";
 
-type Membership = {
+export type Membership = {
   membership_id: string;
   hospital_id: string;
   hospital_name: string;
@@ -20,21 +25,21 @@ type Membership = {
   is_active: boolean;
 };
 
-type StaffIdentity = {
+export type StaffIdentity = {
   user_id: string;
   display_name: string;
   email: string;
   memberships: Membership[];
 };
 
-type StaffDashboard = {
+export type StaffDashboard = {
   hospital_id: string;
   hospital_name: string;
   role: string;
   permissions: string[];
 };
 
-type StaffWorkspaceContextValue = {
+export type StaffWorkspaceContextValue = {
   apiBaseUrl: string;
   identity: StaffIdentity | null;
   dashboard: StaffDashboard | null;
@@ -46,90 +51,139 @@ type StaffWorkspaceContextValue = {
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   hasPermission: (permission: string) => boolean;
   setError: (message: string) => void;
+  loginDev: () => Promise<void>;
+  logoutUser: () => Promise<void>;
+  refresh: () => Promise<void>;
 };
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-const StaffWorkspaceContext = createContext<StaffWorkspaceContextValue | null>(
-  null,
-);
+export const StaffWorkspaceContext = createContext<StaffWorkspaceContextValue | null>(null);
 
 function messageFromErrorResponse(payload: unknown): string | undefined {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return undefined;
   }
-  const detail = payload.detail;
+  const detail = (payload as Record<string, unknown>).detail;
   if (
     detail &&
     typeof detail === "object" &&
     "message" in detail &&
-    typeof detail.message === "string"
+    typeof (detail as Record<string, unknown>).message === "string"
   ) {
-    return detail.message;
+    return (detail as Record<string, unknown>).message as string;
   }
   if (Array.isArray(detail) && detail.length > 0) {
-    const firstError: unknown = detail[0];
-    if (
-      firstError &&
-      typeof firstError === "object" &&
-      "msg" in firstError &&
-      typeof firstError.msg === "string"
-    ) {
+    const firstError = detail[0] as Record<string, unknown> | undefined;
+    if (firstError && typeof firstError.msg === "string") {
       return firstError.msg;
     }
   }
   return undefined;
 }
 
-function readCsrfToken(): string {
-  const cookie = document.cookie
-    .split("; ")
-    .find((item) => item.startsWith("voicecare_csrf="));
-  return cookie ? decodeURIComponent(cookie.slice("voicecare_csrf=".length)) : "";
+interface StaffWorkspaceProps {
+  children: ReactNode;
+  standalone?: boolean;
 }
 
-export function StaffWorkspace({ children }: { children: ReactNode }) {
+export function StaffWorkspace({ children, standalone = true }: StaffWorkspaceProps) {
+  const apiBaseUrl = getApiBaseUrl();
   const [identity, setIdentity] = useState<StaffIdentity | null>(null);
   const [hospitalId, setHospitalId] = useState("");
   const [dashboard, setDashboard] = useState<StaffDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const fetchSession = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
+      const response = await fetchWithTimeout(`${apiBaseUrl}/api/v1/auth/me`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        setIdentity(null);
+        setDashboard(null);
+        setLoading(false);
+        return;
+      }
+
+      const staffIdentity = (await response.json()) as StaffIdentity;
+      setIdentity(staffIdentity);
+
+      // Select active hospital if current selection is invalid
+      const activeMemberships = staffIdentity.memberships.filter((m) => m.is_active);
+      const defaultHospitalId = activeMemberships[0]?.hospital_id ?? "";
+
+      setHospitalId((prev) => {
+        if (prev && activeMemberships.some((m) => m.hospital_id === prev)) {
+          return prev;
+        }
+        return defaultHospitalId;
+      });
+    } catch {
+      setIdentity(null);
+      setDashboard(null);
+      setError("The staff service is currently unreachable.");
+    } finally {
+      setLoading(false);
+    }
+  }, [apiBaseUrl]);
 
   useEffect(() => {
     let active = true;
-    void fetchWithTimeout(`${API_BASE_URL}/api/v1/auth/me`, { credentials: "include" })
+    fetchWithTimeout(`${apiBaseUrl}/api/v1/auth/me`, {
+      credentials: "include",
+      cache: "no-store",
+    })
       .then(async (response) => {
         if (!active) return;
         if (!response.ok) {
           setIdentity(null);
+          setDashboard(null);
           setLoading(false);
           return;
         }
+
         const staffIdentity = (await response.json()) as StaffIdentity;
         if (!active) return;
         setIdentity(staffIdentity);
-        setHospitalId(
-          staffIdentity.memberships.find((membership) => membership.is_active)
-            ?.hospital_id ?? "",
-        );
+
+        const activeMemberships = staffIdentity.memberships.filter((m) => m.is_active);
+        const defaultHospitalId = activeMemberships[0]?.hospital_id ?? "";
+
+        setHospitalId((prev) => {
+          if (prev && activeMemberships.some((m) => m.hospital_id === prev)) {
+            return prev;
+          }
+          return defaultHospitalId;
+        });
         setLoading(false);
       })
       .catch(() => {
-        if (active) {
-          setError("The staff service is currently unavailable.");
-          setLoading(false);
-        }
+        if (!active) return;
+        setIdentity(null);
+        setDashboard(null);
+        setError("The staff service is currently unreachable.");
+        setLoading(false);
       });
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [apiBaseUrl]);
 
+  // Fetch dashboard whenever hospitalId or identity changes
   useEffect(() => {
-    if (!hospitalId || !identity) return;
+    if (!hospitalId || !identity) {
+      return;
+    }
+
     let active = true;
-    void fetchWithTimeout(`${API_BASE_URL}/api/v1/staff/dashboard`, {
+    void fetchWithTimeout(`${apiBaseUrl}/api/v1/staff/dashboard`, {
       credentials: "include",
       headers: { "X-Hospital-ID": hospitalId },
+      cache: "no-store",
     })
       .then(async (response) => {
         if (!active) return;
@@ -150,34 +204,38 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
           setError("The staff dashboard is currently unavailable.");
         }
       });
+
     return () => {
       active = false;
     };
-  }, [hospitalId, identity]);
+  }, [apiBaseUrl, hospitalId, identity]);
 
   const request = useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-      if (!hospitalId) {
+      const activeHospitalId = hospitalId;
+      if (!activeHospitalId) {
         throw new Error("Select an active hospital membership first.");
       }
       const method = (init.method ?? "GET").toUpperCase();
       const headers = new Headers(init.headers);
-      headers.set("X-Hospital-ID", hospitalId);
-      if (init.body) headers.set("Content-Type", "application/json");
+      headers.set("X-Hospital-ID", activeHospitalId);
+      if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
       if (method !== "GET" && method !== "HEAD") {
         const csrfToken = readCsrfToken();
-        if (!csrfToken) {
-          throw new Error("Reload the page to refresh the security token.");
+        if (csrfToken) {
+          headers.set("X-CSRF-Token", csrfToken);
         }
-        headers.set("X-CSRF-Token", csrfToken);
       }
 
-      const response = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
+      const response = await fetchWithTimeout(`${apiBaseUrl}${path}`, {
         ...init,
         method,
         headers,
         credentials: "include",
       });
+
       if (!response.ok) {
         let detailMessage: string | undefined;
         try {
@@ -185,35 +243,65 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
         } catch {
           detailMessage = undefined;
         }
-        throw new Error(
-          detailMessage ?? `The request failed with status ${response.status}.`,
-        );
+        throw new Error(detailMessage ?? `The request failed with status ${response.status}.`);
+      }
+
+      if (response.status === 204) {
+        return {} as T;
       }
       return (await response.json()) as T;
     },
-    [hospitalId],
+    [apiBaseUrl, hospitalId],
   );
 
+  const loginDev = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
+      await apiDevLogin();
+      await fetchSession();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Development sign-in failed.");
+      setLoading(false);
+    }
+  }, [fetchSession]);
+
+  const logoutUser = useCallback(async () => {
+    try {
+      setLoading(true);
+      await apiLogout();
+    } catch {
+      // ignore
+    } finally {
+      setIdentity(null);
+      setDashboard(null);
+      setHospitalId("");
+      setLoading(false);
+    }
+  }, []);
+
   const hasPermission = useCallback(
-    (permission: string) =>
-      (dashboard?.hospital_id === hospitalId &&
-        dashboard.permissions.includes(permission)) ??
-      false,
+    (permission: string) => {
+      return (
+        dashboard?.hospital_id === hospitalId &&
+        Boolean(dashboard?.permissions?.includes(permission))
+      );
+    },
     [dashboard, hospitalId],
   );
-  const activeDashboard =
-    dashboard?.hospital_id === hospitalId ? dashboard : null;
-  const hospitalName = useMemo(
-    () =>
+
+  const activeDashboard = dashboard?.hospital_id === hospitalId ? dashboard : null;
+  const hospitalName = useMemo(() => {
+    return (
       activeDashboard?.hospital_name ??
-      identity?.memberships.find((membership) => membership.hospital_id === hospitalId)
-        ?.hospital_name ??
-      "",
-    [activeDashboard, hospitalId, identity],
-  );
-  const value = useMemo(
+      identity?.memberships.find((m) => m.hospital_id === hospitalId)?.hospital_name ??
+      ""
+    );
+  }, [activeDashboard, hospitalId, identity]);
+
+  const value = useMemo<StaffWorkspaceContextValue>(
     () => ({
-      apiBaseUrl: API_BASE_URL,
+      apiBaseUrl,
       identity,
       dashboard: activeDashboard,
       hospitalId,
@@ -224,8 +312,12 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
       request,
       hasPermission,
       setError,
+      loginDev,
+      logoutUser,
+      refresh: fetchSession,
     }),
     [
+      apiBaseUrl,
       identity,
       activeDashboard,
       hospitalId,
@@ -234,8 +326,19 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
       error,
       request,
       hasPermission,
+      loginDev,
+      logoutUser,
+      fetchSession,
     ],
   );
+
+  if (!standalone) {
+    return (
+      <StaffWorkspaceContext.Provider value={value}>
+        {children}
+      </StaffWorkspaceContext.Provider>
+    );
+  }
 
   return (
     <StaffWorkspaceContext.Provider value={value}>
@@ -243,11 +346,22 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
         <section className="hospital-card staff-card staff-workspace">
           <p className="eyebrow">VoiceCare · Staff workflows</p>
           {loading ? <p role="status">Checking your staff session…</p> : null}
-          {error ? <p className="status-message" role="alert">{error}</p> : null}
-          {!loading && !identity ? (
-            <p>
-              Staff sign-in is required. <Link href="/staff">Go to staff sign-in</Link>
+          {error ? (
+            <p className="status-message" role="alert">
+              {error}
             </p>
+          ) : null}
+          {!loading && !identity ? (
+            <div className="space-y-4 py-4">
+              <p>Staff sign-in is required to access hospital records.</p>
+              <button
+                type="button"
+                onClick={() => void loginDev()}
+                className="px-4 py-2 rounded-xl bg-teal-800 text-white font-bold text-sm shadow-sm hover:bg-teal-700"
+              >
+                Sign in with Development Account
+              </button>
+            </div>
           ) : null}
           {identity && identity.memberships.length === 0 ? (
             <p>No active hospital memberships are assigned to this account.</p>
@@ -289,7 +403,7 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
 export function useStaffWorkspace(): StaffWorkspaceContextValue {
   const value = useContext(StaffWorkspaceContext);
   if (!value) {
-    throw new Error("Staff workflow pages must be inside StaffWorkspace.");
+    throw new Error("Staff workflow components must be inside StaffWorkspace.");
   }
   return value;
 }

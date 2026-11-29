@@ -1,11 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Accessibility,
   ArrowLeft,
   Footprints,
+  Layers,
+  Minus,
   Navigation,
+  Plus,
+  RotateCcw,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -41,14 +45,48 @@ export function NavigationMapView({
   const [destId, setDestId] = useState<string>(defaultDest?.location_id ?? "");
   const [accessibleOnly, setAccessibleOnly] = useState(false);
   const [isSpeakingRoute, setIsSpeakingRoute] = useState(false);
+  const [customRoute, setCustomRoute] = useState<NavigationRoute | null>(null);
 
-  // Compute route directly as derived state
-  const route: NavigationRoute | null = useMemo(() => {
-    if (originId && destId && originId !== destId) {
-      return computeMockRoute(originId, destId, accessibleOnly);
-    }
-    return null;
+  // Isometric map view controls
+  const [activeFloor, setActiveFloor] = useState<number>(0);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+
+  // Compute route via real backend navigation API, with fallback to local graph
+  useEffect(() => {
+    if (!originId || !destId || originId === destId) return;
+
+    let active = true;
+    fetch("/api/navigation/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        origin_location_id: originId,
+        destination_location_id: destId,
+        accessible_only: accessibleOnly,
+      }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Backend route unavailable");
+        return (await res.json()) as NavigationRoute;
+      })
+      .then((data) => {
+        if (active) setCustomRoute(data);
+      })
+      .catch(() => {
+        // handled in useMemo fallback
+      });
+
+    return () => {
+      active = false;
+    };
   }, [originId, destId, accessibleOnly]);
+
+  const route: NavigationRoute | null = useMemo(() => {
+    if (!originId || !destId || originId === destId) {
+      return null;
+    }
+    return customRoute ?? computeMockRoute(originId, destId, accessibleOnly);
+  }, [originId, destId, accessibleOnly, customRoute]);
 
   const handleReadAloud = () => {
     if (!route) return;
@@ -75,6 +113,16 @@ export function NavigationMapView({
   const originLocation = locations.find((l) => l.location_id === originId);
   const destLocation = locations.find((l) => l.location_id === destId);
 
+  // Department color palette inspired by intuitive wayfinding visual
+  const departmentLegend = [
+    { label: "Cardiology Center", color: "bg-blue-600", border: "border-blue-400" },
+    { label: "General OPD & Consult", color: "bg-amber-400", border: "border-amber-300" },
+    { label: "Pediatrics & Family", color: "bg-pink-500", border: "border-pink-300" },
+    { label: "Day Surgery & Ortho", color: "bg-emerald-500", border: "border-emerald-300" },
+    { label: "Radiology & Pathology", color: "bg-purple-600", border: "border-purple-400" },
+    { label: "Emergency Trauma Bay", color: "bg-red-600", border: "border-red-400" },
+  ];
+
   return (
     <section className="space-y-6 animate-in fade-in duration-200">
       {/* Top Header & Back */}
@@ -90,7 +138,13 @@ export function NavigationMapView({
             <ArrowLeft className="w-4 h-4" />
             <span>{t.backToHome}</span>
           </button>
-          <h1 className="text-3xl font-black text-slate-900 tracking-tight">{t.navTitle}</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-3xl font-black text-slate-900 tracking-tight">{t.navTitle}</h1>
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold font-mono">
+              <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse" />
+              <span>3D Axonometric Wayfinding</span>
+            </span>
+          </div>
           <p className="text-base text-slate-600 mt-1">{t.navSubtitle}</p>
         </div>
 
@@ -139,7 +193,7 @@ export function NavigationMapView({
               >
                 {locations.map((loc) => (
                   <option key={loc.location_id} value={loc.location_id}>
-                    {loc.name}
+                    {loc.name} · {loc.floor_name}
                   </option>
                 ))}
               </select>
@@ -160,7 +214,7 @@ export function NavigationMapView({
               >
                 {locations.map((loc) => (
                   <option key={loc.location_id} value={loc.location_id}>
-                    {loc.name}
+                    {loc.name} · {loc.floor_name}
                   </option>
                 ))}
               </select>
@@ -194,11 +248,11 @@ export function NavigationMapView({
                   <span>{t.totalDistance}</span>
                 </span>
                 <span className="text-xl font-black text-teal-900 font-mono">
-                  ~{route.total_distance_meters} meters
+                  ~{route.total_distance_meters} meters ({Math.ceil(route.total_distance_meters / 35)} min walk)
                 </span>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   {t.turnDirections}:
                 </h3>
@@ -211,108 +265,275 @@ export function NavigationMapView({
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-800 text-white text-xs font-bold mt-0.5">
                         {idx + 1}
                       </span>
-                      <span>{step.location_name}</span>
+                      <div>
+                        <span>{step.location_name}</span>
+                        <span className="block text-xs text-slate-400 font-normal">
+                          {step.floor_name} {step.distance_from_previous_meters > 0 && `· +${step.distance_from_previous_meters}m`}
+                        </span>
+                      </div>
                     </li>
                   ))}
                 </ol>
               </div>
             </div>
           )}
+
+          {/* Department Legend */}
+          <div className="pt-4 border-t border-slate-200">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block mb-2">
+              Department Legend
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {departmentLegend.map((item, idx) => (
+                <div key={idx} className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <span className={`w-3 h-3 rounded-md shrink-0 ${item.color} ${item.border} border`} />
+                  <span className="truncate">{item.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Interactive SVG Floor Map Column */}
-        <div className="lg:col-span-7 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-md">
-          <div className="flex items-center justify-between mb-3 px-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-teal-800 flex items-center gap-1.5">
+        {/* 3D Isometric Architectural Campus Map Column */}
+        <div className="lg:col-span-7 bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-md space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
+            <div className="flex items-center gap-2">
               <Navigation className="w-4 h-4 text-teal-700" />
-              <span>Architectural Floor Plan · Level 0 (Ground)</span>
-            </span>
-            <span className="text-xs font-medium text-slate-500">Tap room nodes to set route</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-teal-900">
+                Hospital Wayfinding System · Isometric 2.5D View
+              </span>
+            </div>
+
+            {/* Floor Level Selector (Inspired by Level 0 / 1 Pill Switcher) */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setActiveFloor(0)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  activeFloor === 0
+                    ? "bg-teal-800 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Level 0 · Ground</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveFloor(1)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  activeFloor === 1
+                    ? "bg-teal-800 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Level 1 · Specialty</span>
+              </button>
+            </div>
           </div>
 
-          <div className="relative w-full aspect-16/10 rounded-xl overflow-hidden bg-slate-950 border border-slate-800 shadow-inner">
+          {/* Isometric Architectural Canvas */}
+          <div className="relative w-full aspect-16/10 rounded-2xl overflow-hidden bg-slate-100/90 border border-slate-300 shadow-inner">
+            {/* Zoom Controls Overlay */}
+            <div className="absolute bottom-4 right-4 z-20 flex flex-col gap-1.5 bg-white/90 backdrop-blur-md p-1.5 rounded-xl border border-slate-300 shadow-md">
+              <button
+                type="button"
+                onClick={() => setZoomLevel((z) => Math.min(1.4, z + 0.15))}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 font-bold"
+                title="Zoom In"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomLevel((z) => Math.max(0.8, z - 0.15))}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 font-bold"
+                title="Zoom Out"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomLevel(1)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-700 hover:bg-slate-100 font-bold"
+                title="Reset View"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             <svg
-              viewBox="0 0 900 600"
-              className="w-full h-full select-none"
-              style={{ background: "#060d17" }}
+              viewBox="0 0 920 620"
+              className="w-full h-full select-none transition-transform duration-300"
+              style={{
+                transform: `scale(${zoomLevel})`,
+                transformOrigin: "center center",
+                background: "linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)",
+              }}
             >
-              {/* Floor Drafting Grid */}
               <defs>
-                <pattern id="floor-blueprint-grid" width="45" height="45" patternUnits="userSpaceOnUse">
-                  <path d="M 45 0 L 0 0 0 45" fill="none" stroke="#132338" strokeWidth="0.8" />
+                {/* Isometric Grid Pattern */}
+                <pattern id="iso-cad-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                  <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#cbd5e1" strokeWidth="0.75" opacity="0.6" />
                 </pattern>
-                <linearGradient id="route-line-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#14b8a6" />
-                  <stop offset="100%" stopColor="#38bdf8" />
+
+                {/* Drop shadow for 3D extrusion */}
+                <filter id="building-3d-shadow" x="-10%" y="-10%" width="130%" height="130%">
+                  <feDropShadow dx="0" dy="12" stdDeviation="8" floodColor="#0f172a" floodOpacity="0.16" />
+                </filter>
+
+                {/* Neon route line gradient */}
+                <linearGradient id="neon-route-glow" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#00f2fe" />
+                  <stop offset="50%" stopColor="#2563eb" />
+                  <stop offset="100%" stopColor="#10b981" />
                 </linearGradient>
               </defs>
-              <rect width="900" height="600" fill="url(#floor-blueprint-grid)" />
 
-              {/* Exterior Shell */}
-              <rect x="50" y="50" width="800" height="500" rx="20" fill="none" stroke="#334155" strokeWidth="3.5" />
+              {/* Background Architectural CAD Grid */}
+              <rect width="920" height="620" fill="url(#iso-cad-grid)" />
 
-              {/* Department Rooms */}
-              {/* Lobby */}
-              <rect x="70" y="380" width="180" height="150" rx="10" fill="#0c1929" stroke="#38bdf8" strokeWidth="1.5" />
-              <text x="160" y="470" fill="#94a3b8" fontSize="11" fontWeight="bold" textAnchor="middle" letterSpacing="0.05em">MAIN LOBBY & KIOSK</text>
+              {/* Campus Walkways & Outer Boundary */}
+              <path
+                d="M 60 120 L 860 120 L 860 540 L 60 540 Z"
+                fill="#f1f5f9"
+                stroke="#94a3b8"
+                strokeWidth="2"
+                strokeDasharray="6 4"
+              />
 
-              {/* Reception Counter */}
-              <rect x="220" y="270" width="160" height="90" rx="10" fill="#0c1929" stroke="#2dd4bf" strokeWidth="1.5" />
-              <text x="300" y="325" fill="#94a3b8" fontSize="11" fontWeight="bold" textAnchor="middle" letterSpacing="0.05em">RECEPTION DESK</text>
+              {/* ISOMETRIC 3D BUILDING BLOCKS WITH AXONOMETRIC EXTRUSIONS */}
+              {/* Group filter: Drop shadow gives elevation */}
+              <g filter="url(#building-3d-shadow)">
 
-              {/* Pharmacy */}
-              <rect x="270" y="420" width="160" height="110" rx="10" fill="#0c1929" stroke="#38bdf8" strokeWidth="1.5" />
-              <text x="350" y="480" fill="#94a3b8" fontSize="11" fontWeight="bold" textAnchor="middle" letterSpacing="0.05em">PHARMACY DISPENSE</text>
+                {/* Block 1: Main Entrance & Reception (Deep Slate / Neutral Hub) */}
+                <g>
+                  {/* Front Extrusion Face */}
+                  <polygon points="100,480 320,480 320,500 100,500" fill="#cbd5e1" />
+                  {/* Right Extrusion Face */}
+                  <polygon points="320,380 340,360 340,380 320,500" fill="#94a3b8" />
+                  {/* Top Roof Face */}
+                  <polygon points="100,380 320,380 340,360 120,360" fill="#f8fafc" stroke="#64748b" strokeWidth="2" />
+                  <text x="210" y="375" fill="#334155" fontSize="11" fontWeight="bold" textAnchor="middle">
+                    MAIN ENTRANCE · LOBBY
+                  </text>
+                </g>
 
-              {/* OPD Waiting */}
-              <rect x="420" y="110" width="160" height="130" rx="10" fill="#0c1929" stroke="#2dd4bf" strokeWidth="1.5" />
-              <text x="500" y="180" fill="#94a3b8" fontSize="11" fontWeight="bold" textAnchor="middle" letterSpacing="0.05em">OPD CLINICS</text>
+                {/* Block 2: General OPD Wing (Amber / Warm Yellow Zone) */}
+                <g>
+                  <polygon points="130,340 330,340 330,360 130,360" fill="#d97706" />
+                  <polygon points="330,220 350,200 350,220 330,360" fill="#b45309" />
+                  <polygon points="130,220 330,220 350,200 150,200" fill="#fbbf24" stroke="#d97706" strokeWidth="2" />
+                  <text x="235" y="215" fill="#78350f" fontSize="12" fontWeight="black" textAnchor="middle">
+                    GENERAL OPD & CONSULTING
+                  </text>
+                </g>
 
-              {/* Cardiology Center */}
-              <rect x="590" y="90" width="160" height="120" rx="10" fill="#0c1929" stroke="#38bdf8" strokeWidth="1.5" />
-              <text x="670" y="155" fill="#94a3b8" fontSize="11" fontWeight="bold" textAnchor="middle" letterSpacing="0.05em">CARDIOLOGY (102)</text>
+                {/* Block 3: Pediatrics & Family Wing (Coral / Rose Pink Zone) */}
+                <g>
+                  <polygon points="170,180 350,180 350,195 170,195" fill="#db2777" />
+                  <polygon points="350,90 365,75 365,90 350,195" fill="#be185d" />
+                  <polygon points="170,90 350,90 365,75 185,75" fill="#f472b6" stroke="#db2777" strokeWidth="2" />
+                  <text x="265" y="86" fill="#831843" fontSize="11" fontWeight="black" textAnchor="middle">
+                    PEDIATRICS & WOMEN&apos;S CARE
+                  </text>
+                </g>
 
-              {/* Radiology Lab */}
-              <rect x="570" y="280" width="170" height="120" rx="10" fill="#0c1929" stroke="#a855f7" strokeWidth="1.5" />
-              <text x="655" y="345" fill="#d8b4fe" fontSize="11" fontWeight="bold" textAnchor="middle" letterSpacing="0.05em">RADIOLOGY & LAB</text>
+                {/* Block 4: Cardiology & Heart Center (Vibrant Royal Blue Zone) */}
+                <g>
+                  <polygon points="380,320 620,320 620,340 380,340" fill="#1d4ed8" />
+                  <polygon points="620,180 645,155 645,175 620,340" fill="#1e40af" />
+                  <polygon points="380,180 620,180 645,155 405,155" fill="#3b82f6" stroke="#1d4ed8" strokeWidth="2" />
+                  <text x="505" y="174" fill="#ffffff" fontSize="13" fontWeight="black" textAnchor="middle">
+                    CARDIAC CARE & CATH LAB
+                  </text>
+                </g>
 
-              {/* Emergency Wing */}
-              <rect x="730" y="380" width="105" height="150" rx="10" fill="#2d0b0e" stroke="#ef4444" strokeWidth="2.5" />
-              <text x="782" y="460" fill="#fca5a5" fontSize="11" fontWeight="black" textAnchor="middle" letterSpacing="0.05em">EMERGENCY</text>
+                {/* Block 5: Day Surgery & Inpatient Wing (Vivid Emerald Green Zone) */}
+                <g>
+                  <polygon points="380,480 600,480 600,500 380,500" fill="#047857" />
+                  <polygon points="600,360 620,340 620,360 600,500" fill="#065f46" />
+                  <polygon points="380,360 600,360 620,340 400,340" fill="#10b981" stroke="#047857" strokeWidth="2" />
+                  <text x="495" y="355" fill="#ffffff" fontSize="12" fontWeight="black" textAnchor="middle">
+                    DAY SURGERY & ORTHOPEDICS
+                  </text>
+                </g>
 
-              {/* Animated Path Line */}
+                {/* Block 6: Radiology, MRI & Diagnostics (Deep Purple Zone) */}
+                <g>
+                  <polygon points="660,330 830,330 830,350 660,350" fill="#6d28d9" />
+                  <polygon points="830,190 850,170 850,190 830,350" fill="#5b21b6" />
+                  <polygon points="660,190 830,190 850,170 680,170" fill="#8b5cf6" stroke="#6d28d9" strokeWidth="2" />
+                  <text x="750" y="185" fill="#ffffff" fontSize="12" fontWeight="black" textAnchor="middle">
+                    RADIOLOGY & NUCLEAR LAB
+                  </text>
+                </g>
+
+                {/* Block 7: Emergency & Trauma Bay (Ruby Red Zone) */}
+                <g>
+                  <polygon points="650,490 830,490 830,510 650,510" fill="#b91c1c" />
+                  <polygon points="830,370 850,350 850,370 830,510" fill="#991b1b" />
+                  <polygon points="650,370 830,370 850,350 670,350" fill="#ef4444" stroke="#b91c1c" strokeWidth="2" />
+                  <text x="745" y="365" fill="#ffffff" fontSize="13" fontWeight="black" textAnchor="middle">
+                    EMERGENCY TRAUMA BAY 24/7
+                  </text>
+                </g>
+              </g>
+
+              {/* Wayfinding Route Corridor: Illuminated Glowing Ribbon */}
               {originLocation && destLocation && originLocation !== destLocation && (
                 <g>
+                  {/* Outer Route Glow Ribbon */}
                   <path
-                    d={`M ${originLocation.x} ${originLocation.y} Q ${(originLocation.x + destLocation.x) / 2} ${(originLocation.y + destLocation.y) / 2 - (accessibleOnly ? 35 : -25)} ${destLocation.x} ${destLocation.y}`}
+                    d={`M ${originLocation.x} ${originLocation.y} Q ${(originLocation.x + destLocation.x) / 2} ${(originLocation.y + destLocation.y) / 2 - (accessibleOnly ? 40 : -30)} ${destLocation.x} ${destLocation.y}`}
                     fill="none"
-                    stroke="url(#route-line-gradient)"
-                    strokeWidth="6"
-                    strokeDasharray="10 8"
+                    stroke="#38bdf8"
+                    strokeWidth="12"
                     strokeLinecap="round"
+                    opacity="0.35"
                     className="animate-pulse"
                   />
-                  {/* Traveling Beacon Beacon Head */}
+
+                  {/* Core Neon Path */}
+                  <path
+                    d={`M ${originLocation.x} ${originLocation.y} Q ${(originLocation.x + destLocation.x) / 2} ${(originLocation.y + destLocation.y) / 2 - (accessibleOnly ? 40 : -30)} ${destLocation.x} ${destLocation.y}`}
+                    fill="none"
+                    stroke="url(#neon-route-glow)"
+                    strokeWidth="6"
+                    strokeDasharray="12 8"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Destination Beacon Target Ping */}
+                  <circle
+                    cx={destLocation.x}
+                    cy={destLocation.y}
+                    r="16"
+                    fill="#10b981"
+                    opacity="0.4"
+                    className="animate-ping"
+                  />
                   <circle
                     cx={destLocation.x}
                     cy={destLocation.y}
                     r="8"
-                    fill="#38bdf8"
-                    className="animate-ping"
-                    opacity="0.75"
+                    fill="#10b981"
+                    stroke="#ffffff"
+                    strokeWidth="2.5"
                   />
                 </g>
               )}
 
-              {/* Interactive Location Nodes */}
+              {/* Location Waypoint Pins */}
               {locations.map((loc) => {
                 const isOrigin = loc.location_id === originId;
                 const isDest = loc.location_id === destId;
 
-                let nodeColor = "#0f766e";
-                if (loc.kind === "emergency") nodeColor = "#dc2626";
-                if (isOrigin) nodeColor = "#10b981";
-                if (isDest) nodeColor = "#0284c7";
+                let pinColor = "#0f766e";
+                if (loc.kind === "emergency") pinColor = "#dc2626";
+                if (isOrigin) pinColor = "#0284c7";
+                if (isDest) pinColor = "#10b981";
 
                 return (
                   <g
@@ -333,35 +554,48 @@ export function NavigationMapView({
                         }
                       }
                     }}
-                    className="cursor-pointer transition-transform hover:scale-110"
+                    className="cursor-pointer transition-transform hover:scale-125"
                   >
-                    {/* Glowing outer circle if active */}
+                    {/* Ring highlight if selected */}
                     {(isOrigin || isDest) && (
                       <circle
                         cx={loc.x}
                         cy={loc.y}
-                        r="24"
-                        fill={nodeColor}
-                        opacity="0.3"
+                        r="20"
+                        fill={pinColor}
+                        opacity="0.25"
                         className="animate-ping"
                       />
                     )}
+
                     <circle
                       cx={loc.x}
                       cy={loc.y}
-                      r="11"
-                      fill={nodeColor}
+                      r="10"
+                      fill={pinColor}
                       stroke="#ffffff"
                       strokeWidth="2.5"
+                      className="shadow-md"
+                    />
+
+                    {/* Pin Label Badge */}
+                    <rect
+                      x={loc.x - 45}
+                      y={loc.y - 28}
+                      width="90"
+                      height="18"
+                      rx="9"
+                      fill="#0f172a"
+                      opacity="0.88"
                     />
                     <text
                       x={loc.x}
-                      y={loc.y - 15}
-                      fill="#f8fafc"
-                      fontSize="10"
+                      y={loc.y - 16}
+                      fill="#ffffff"
+                      fontSize="9"
                       fontWeight="bold"
                       textAnchor="middle"
-                      className="drop-shadow-sm font-sans"
+                      className="font-sans"
                     >
                       {loc.name.split(" ")[0]}
                     </text>

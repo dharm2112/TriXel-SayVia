@@ -14,32 +14,31 @@ import {
   MOCK_HOSPITAL_INFO,
   MOCK_LOCATIONS,
 } from "@/lib/mock-data";
+import { getApiBaseUrl } from "@/lib/api/client";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const apiBaseUrl = process.env.API_BASE_URL;
+  const apiBaseUrl = getApiBaseUrl();
 
   let hospital: HospitalInfo = MOCK_HOSPITAL_INFO;
   let departments: Department[] = MOCK_DEPARTMENTS;
   let doctors: Doctor[] = MOCK_DOCTORS;
   let locations: Location[] = MOCK_LOCATIONS;
 
-  if (apiBaseUrl) {
-    try {
-      const [apiHospital, apiDepts, apiDocs, apiLocs] = await Promise.all([
-        getHospitalInfo(apiBaseUrl).catch(() => MOCK_HOSPITAL_INFO),
-        getDepartments(apiBaseUrl).catch(() => MOCK_DEPARTMENTS),
-        getDoctors(apiBaseUrl).catch(() => MOCK_DOCTORS),
-        getLocations(apiBaseUrl).catch(() => MOCK_LOCATIONS),
-      ]);
-      if (apiHospital) hospital = apiHospital;
-      if (apiDepts && apiDepts.length > 0) departments = apiDepts;
-      if (apiDocs && apiDocs.length > 0) doctors = apiDocs;
-      if (apiLocs && apiLocs.length > 0) locations = apiLocs;
-    } catch (err) {
-      console.warn("Could not reach backend API, using configured prototype baseline.", err);
-    }
+  try {
+    const [apiHospital, apiDepts, apiDocs, apiLocs] = await Promise.all([
+      getHospitalInfo(apiBaseUrl).catch(() => MOCK_HOSPITAL_INFO),
+      getDepartments(apiBaseUrl).catch(() => MOCK_DEPARTMENTS),
+      getDoctors(apiBaseUrl).catch(() => MOCK_DOCTORS),
+      getLocations(apiBaseUrl).catch(() => MOCK_LOCATIONS),
+    ]);
+    if (apiHospital) hospital = apiHospital;
+    if (apiDepts && apiDepts.length > 0) departments = apiDepts;
+    if (apiDocs && apiDocs.length > 0) doctors = apiDocs;
+    if (apiLocs && apiLocs.length > 0) locations = apiLocs;
+  } catch (err) {
+    console.warn("Could not reach backend API, using configured prototype baseline.", err);
   }
 
   return (

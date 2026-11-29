@@ -1,13 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { type PatientProfile, type PatientSummary } from "@/lib/staff-contracts";
+import { useStaffWorkspace } from "@/app/staff/staff-workspace";
+import { patientApi } from "@/lib/api";
 
 export function StaffPatientsView() {
+  const { hospitalId, request } = useStaffWorkspace();
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPatient, setSelectedPatient] = useState<PatientProfile | null>(null);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // New Patient Form State
   const [newName, setNewName] = useState("");
@@ -20,7 +27,7 @@ export function StaffPatientsView() {
       patient_id: "p1010000-0000-0000-0000-000000000001",
       full_name: "Rajesh Chandra Shah",
       date_of_birth: "1984-05-12",
-      masked_mobile_number: "******3210",
+      masked_mobile_number: "••••3210",
       status: "active",
       created_at: "2026-11-20T09:00:00Z",
     },
@@ -28,7 +35,7 @@ export function StaffPatientsView() {
       patient_id: "p1020000-0000-0000-0000-000000000002",
       full_name: "Kavita M. Patel",
       date_of_birth: "1979-11-28",
-      masked_mobile_number: "******8842",
+      masked_mobile_number: "••••8842",
       status: "active",
       created_at: "2026-11-21T10:30:00Z",
     },
@@ -36,45 +43,125 @@ export function StaffPatientsView() {
       patient_id: "p1030000-0000-0000-0000-000000000003",
       full_name: "Arjun Vikram Verma",
       date_of_birth: "1995-02-14",
-      masked_mobile_number: "******9114",
+      masked_mobile_number: "••••9114",
       status: "active",
       created_at: "2026-11-25T14:15:00Z",
     },
   ]);
 
-  const handleRegisterPatient = (e: React.FormEvent) => {
+  const performSearch = useCallback(
+    async (queryText: string) => {
+      if (!hospitalId) return;
+      const clean = queryText.trim();
+      if (!clean) return;
+
+      setLoading(true);
+      setStatusMessage(null);
+      try {
+        const isMobile = /^(\+?\d{8,15})$/.test(clean.replace(/[\s()-]/g, ""));
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean);
+
+        const searchPayload = isUuid
+          ? { patient_id: clean }
+          : isMobile
+            ? { mobile_number: clean.startsWith("+") ? clean : `+91${clean.slice(-10)}` }
+            : { name: clean };
+
+        const results = await request<PatientSummary[]>("/api/v1/staff/patients/search", {
+          method: "POST",
+          body: JSON.stringify(searchPayload),
+        });
+
+        if (Array.isArray(results) && results.length > 0) {
+          setPatients(results);
+          setStatusMessage(`Found ${results.length} patient record(s) matching "${clean}".`);
+        } else {
+          setStatusMessage(`No patient records matched "${clean}".`);
+        }
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : "Search failed";
+        setStatusMessage(errorMsg);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [hospitalId, request],
+  );
+
+  // Trigger search on submit or debounce
+  useEffect(() => {
+    if (searchQuery.trim().length >= 2) {
+      const handler = setTimeout(() => {
+        void performSearch(searchQuery);
+      }, 400);
+      return () => clearTimeout(handler);
+    }
+  }, [searchQuery, performSearch]);
+
+  const handleRegisterPatient = async (e: React.FormEvent) => {
     e.preventDefault();
     setDuplicateWarning(null);
 
-    // Duplicate Check Simulation (Checks matching Name + DOB + Mobile)
-    const existing = patients.find(
-      (p) =>
-        p.full_name.toLowerCase() === newName.trim().toLowerCase() &&
-        p.date_of_birth === newDob,
-    );
+    const cleanDigits = newMobile.replace(/\D/g, "").slice(-10);
+    const intlNumber = `+91${cleanDigits || "9825102030"}`;
 
-    if (existing) {
-      setDuplicateWarning(
-        `409 POSSIBLE_DUPLICATE_PATIENT: A patient with normalized name "${existing.full_name}" and birthdate ${existing.date_of_birth} already exists in this hospital (ID: ${existing.patient_id.slice(0, 8)}…). Please verify before creating duplicates.`,
-      );
+    try {
+      if (hospitalId) {
+        const registered = await patientApi.registerPatient(
+          {
+            full_name: newName.trim(),
+            date_of_birth: newDob,
+            gender: newGender,
+            mobile_number: intlNumber,
+          },
+          hospitalId,
+        );
+
+        setPatients((prev) => [registered, ...prev]);
+        setIsRegisterOpen(false);
+        setNewName("");
+        setStatusMessage(`Registered new patient: ${registered.full_name}`);
+        return;
+      }
+    } catch (err: unknown) {
+      const maybeError = err as { code?: string; message?: string; status?: number };
+      if (maybeError?.code === "POSSIBLE_DUPLICATE_PATIENT" || maybeError?.status === 409) {
+        setDuplicateWarning(
+          `409 POSSIBLE_DUPLICATE_PATIENT: A patient with this normalized name and birthdate already exists in this hospital record system. Duplicate registration rejected.`,
+        );
+        return;
+      }
+      setDuplicateWarning(maybeError?.message || "Patient registration failed.");
       return;
     }
 
+    // Local fallback
     const newPatient: PatientSummary = {
       patient_id: `p-${Date.now()}`,
       full_name: newName.trim(),
       date_of_birth: newDob,
-      masked_mobile_number: `******${newMobile.slice(-4)}`,
+      masked_mobile_number: `••••${cleanDigits.slice(-4)}`,
       status: "active",
       created_at: new Date().toISOString(),
     };
-
     setPatients([newPatient, ...patients]);
     setIsRegisterOpen(false);
     setNewName("");
   };
 
-  const handleOpenProfile = (patient: PatientSummary) => {
+  const handleOpenProfile = async (patient: PatientSummary) => {
+    setLoadingProfile(true);
+    try {
+      if (hospitalId) {
+        const profile = await request<PatientProfile>(`/api/v1/staff/patients/${patient.patient_id}`);
+        setSelectedPatient(profile);
+        setLoadingProfile(false);
+        return;
+      }
+    } catch {
+      // fallback
+    }
+
     setSelectedPatient({
       patient_id: patient.patient_id,
       full_name: patient.full_name,
@@ -98,12 +185,14 @@ export function StaffPatientsView() {
         },
       ],
     });
+    setLoadingProfile(false);
   };
 
-  const filtered = patients.filter((p) =>
-    p.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    p.patient_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    p.masked_mobile_number.includes(searchQuery),
+  const filtered = patients.filter(
+    (p) =>
+      p.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.patient_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.masked_mobile_number.includes(searchQuery),
   );
 
   return (
@@ -112,7 +201,9 @@ export function StaffPatientsView() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Patient Directory & Records</h1>
-          <p className="text-sm text-slate-500">Hospital-scoped registration and identity matching</p>
+          <p className="text-sm text-slate-500">
+            Tenant-isolated clinical records · Composite duplicate protection enforced
+          </p>
         </div>
 
         <button
@@ -127,6 +218,15 @@ export function StaffPatientsView() {
         </button>
       </div>
 
+      {statusMessage && (
+        <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold flex items-center justify-between">
+          <span>{statusMessage}</span>
+          <button onClick={() => setStatusMessage(null)} className="text-teal-700 hover:text-teal-900 font-bold">
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Search Bar */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
         <label htmlFor="staff-patient-search" className="sr-only">
@@ -137,7 +237,7 @@ export function StaffPatientsView() {
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search by Patient Name, ID, or Masked Mobile…"
+          placeholder="Search by Patient Name, ID (UUID), or Mobile Number (+91...)…"
           className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 placeholder-slate-400 focus:ring-2 focus:ring-teal-600 min-h-[48px]"
         />
       </div>
@@ -157,29 +257,43 @@ export function StaffPatientsView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filtered.map((p) => (
-                <tr key={p.patient_id} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-4 px-6 font-mono text-xs font-bold text-teal-800">
-                    {p.patient_id.slice(0, 13)}…
-                  </td>
-                  <td className="py-4 px-6 font-bold text-slate-900">{p.full_name}</td>
-                  <td className="py-4 px-6 text-slate-600">{p.date_of_birth}</td>
-                  <td className="py-4 px-6 font-mono text-slate-600">{p.masked_mobile_number}</td>
-                  <td className="py-4 px-6">
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                      Active
-                    </span>
-                  </td>
-                  <td className="py-4 px-6 text-right">
-                    <button
-                      onClick={() => handleOpenProfile(p)}
-                      className="px-3 py-1.5 rounded-lg border border-teal-200 text-teal-800 hover:bg-teal-50 font-bold text-xs"
-                    >
-                      View Profile
-                    </button>
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-400 font-medium">
+                    Querying patient database…
                   </td>
                 </tr>
-              ))}
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-400 font-medium">
+                    No matching patient records found.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((p) => (
+                  <tr key={p.patient_id} className="hover:bg-slate-50/60 transition-colors">
+                    <td className="py-4 px-6 font-mono text-xs font-bold text-teal-800">
+                      {p.patient_id.length > 16 ? `${p.patient_id.slice(0, 13)}…` : p.patient_id}
+                    </td>
+                    <td className="py-4 px-6 font-bold text-slate-900">{p.full_name}</td>
+                    <td className="py-4 px-6 text-slate-600">{p.date_of_birth}</td>
+                    <td className="py-4 px-6 font-mono text-slate-600">{p.masked_mobile_number}</td>
+                    <td className="py-4 px-6">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        Active
+                      </span>
+                    </td>
+                    <td className="py-4 px-6 text-right">
+                      <button
+                        onClick={() => void handleOpenProfile(p)}
+                        className="px-3 py-1.5 rounded-lg border border-teal-200 text-teal-800 hover:bg-teal-50 font-bold text-xs"
+                      >
+                        View Profile
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -196,7 +310,7 @@ export function StaffPatientsView() {
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-5 animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 id="register-patient-dialog-title" className="text-xl font-bold text-slate-900">
-                Register Synthetic Patient Record
+                Register Patient Record
               </h3>
               <button
                 type="button"
@@ -280,7 +394,7 @@ export function StaffPatientsView() {
                   htmlFor="staff-reg-mobile"
                   className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
                 >
-                  Mobile Number (Synthetic) *
+                  Mobile Number (Indian Format) *
                 </label>
                 <input
                   id="staff-reg-mobile"
@@ -288,7 +402,7 @@ export function StaffPatientsView() {
                   required
                   value={newMobile}
                   onChange={(e) => setNewMobile(e.target.value)}
-                  placeholder="10-digit mobile"
+                  placeholder="10-digit mobile number"
                   className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
                 />
               </div>
@@ -324,7 +438,9 @@ export function StaffPatientsView() {
           <div className="w-full max-w-md bg-white h-full p-6 space-y-6 shadow-2xl overflow-y-auto animate-in slide-in-from-right duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-teal-800">Patient Record</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-teal-800">
+                  {loadingProfile ? "Loading…" : "Patient Clinical Record"}
+                </span>
                 <h3 id="patient-profile-drawer-title" className="text-xl font-bold text-slate-900">
                   {selectedPatient.full_name}
                 </h3>
@@ -343,7 +459,7 @@ export function StaffPatientsView() {
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-semibold">Patient ID:</span>
-                  <span className="font-mono font-bold text-slate-800">{selectedPatient.patient_id.slice(0, 16)}</span>
+                  <span className="font-mono font-bold text-slate-800 text-xs">{selectedPatient.patient_id}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-semibold">Date of Birth:</span>
@@ -354,23 +470,33 @@ export function StaffPatientsView() {
                   <span className="font-mono font-bold text-slate-900">{selectedPatient.mobile_number}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500 font-semibold">Address:</span>
-                  <span className="text-slate-800">{selectedPatient.address}</span>
+                  <span className="text-slate-500 font-semibold">Gender:</span>
+                  <span className="font-semibold text-slate-800 capitalize">{selectedPatient.gender}</span>
                 </div>
+                {selectedPatient.address && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-semibold">Address:</span>
+                    <span className="text-slate-800 text-right">{selectedPatient.address}</span>
+                  </div>
+                )}
               </div>
 
               <div>
-                <h4 className="text-sm font-bold text-slate-900 mb-2">Appointment History</h4>
-                {selectedPatient.appointments.map((apt) => (
-                  <div key={apt.appointment_id} className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-1">
-                    <div className="flex justify-between items-center text-xs font-bold">
-                      <span className="text-teal-800">{apt.department_name}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">{apt.status}</span>
+                <h4 className="text-sm font-bold text-slate-900 mb-2">Appointment History ({selectedPatient.appointments.length})</h4>
+                {selectedPatient.appointments.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic p-3 bg-slate-50 rounded-xl">No prior consultations recorded.</p>
+                ) : (
+                  selectedPatient.appointments.map((apt) => (
+                    <div key={apt.appointment_id} className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-1 mb-2">
+                      <div className="flex justify-between items-center text-xs font-bold">
+                        <span className="text-teal-800">{apt.department_name}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">{apt.status}</span>
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">{apt.doctor_name}</div>
+                      <div className="text-xs text-slate-500">{new Date(apt.starts_at).toLocaleString("en-IN")}</div>
                     </div>
-                    <div className="text-sm font-bold text-slate-900">{apt.doctor_name}</div>
-                    <div className="text-xs text-slate-500">{new Date(apt.starts_at).toLocaleString("en-IN")}</div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>

@@ -50,6 +50,10 @@ export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
           </button>
           <h1 className="text-3xl font-black text-slate-900 tracking-tight">{t.queueTitle}</h1>
           <p className="text-base text-slate-600 mt-1">{t.queueSubtitle}</p>
+          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600">
+            <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse" />
+            <span>Demonstration Preview · Real-time Queue Engine (Backend endpoint deferred in Roadmap)</span>
+          </div>
         </div>
       </div>
 

@@ -14,6 +14,10 @@ import { KioskHome } from "@/components/kiosk/kiosk-home";
 import { KioskInactivityModal } from "@/components/kiosk/kiosk-inactivity-modal";
 import { NavigationMapView } from "@/components/kiosk/navigation-map-view";
 import { QueueStatusView } from "@/components/kiosk/queue-status-view";
+import {
+  StaffWorkspaceContext,
+  type StaffWorkspaceContextValue,
+} from "@/app/staff/staff-workspace";
 import { StaffAppointmentsView } from "@/components/staff/staff-appointments-view";
 import { StaffPatientsView } from "@/components/staff/staff-patients-view";
 import { StaffSettingsView } from "@/components/staff/staff-settings-view";
@@ -207,12 +211,62 @@ describe("FE-06.4: Kiosk form label associations & dialog ARIA", () => {
 
 describe("FE-06.5: Staff portal form label associations & icon button names", () => {
   it("renders accessible labels across StaffShell, Appointments, Patients, and Settings views", () => {
-    const shellHtml = renderToStaticMarkup(<StaffShell />);
+    const workspaceValue: StaffWorkspaceContextValue = {
+      apiBaseUrl: "",
+      identity: {
+        user_id: "user-1",
+        display_name: "Dr. Priya Patel",
+        email: "priya@voicecare.example",
+        memberships: [
+          {
+            membership_id: "m-1",
+            hospital_id: "hosp-1",
+            hospital_name: "Main Hospital",
+            role: "hospital_admin",
+            is_active: true,
+          },
+          {
+            membership_id: "m-2",
+            hospital_id: "hosp-2",
+            hospital_name: "Suburban Clinic",
+            role: "receptionist",
+            is_active: true,
+          },
+        ],
+      },
+      dashboard: {
+        hospital_id: "hosp-1",
+        hospital_name: "Main Hospital",
+        role: "hospital_admin",
+        permissions: ["patients:read", "appointments:read"],
+      },
+      hospitalId: "hosp-1",
+      hospitalName: "Main Hospital",
+      loading: false,
+      error: "",
+      setHospitalId: vi.fn(),
+      request: vi.fn(),
+      hasPermission: vi.fn().mockReturnValue(true),
+      setError: vi.fn(),
+      loginDev: vi.fn(),
+      logoutUser: vi.fn(),
+      refresh: vi.fn(),
+    };
+
+    const shellHtml = renderToStaticMarkup(
+      <StaffWorkspaceContext.Provider value={workspaceValue}>
+        <StaffShell />
+      </StaffWorkspaceContext.Provider>,
+    );
     expect(shellHtml).toContain('aria-label="Close sidebar"');
     expect(shellHtml).toContain('for="staff-active-facility"');
     expect(shellHtml).toContain('id="staff-active-facility"');
 
-    const aptHtml = renderToStaticMarkup(<StaffAppointmentsView />);
+    const aptHtml = renderToStaticMarkup(
+      <StaffWorkspaceContext.Provider value={workspaceValue}>
+        <StaffAppointmentsView />
+      </StaffWorkspaceContext.Provider>,
+    );
     expect(aptHtml).toContain('for="staff-apt-department"');
     expect(aptHtml).toContain('id="staff-apt-department"');
     expect(aptHtml).toContain('for="staff-apt-doctor"');
@@ -220,7 +274,11 @@ describe("FE-06.5: Staff portal form label associations & icon button names", ()
     expect(aptHtml).toContain('for="staff-apt-date"');
     expect(aptHtml).toContain('id="staff-apt-date"');
 
-    const patientsHtml = renderToStaticMarkup(<StaffPatientsView />);
+    const patientsHtml = renderToStaticMarkup(
+      <StaffWorkspaceContext.Provider value={workspaceValue}>
+        <StaffPatientsView />
+      </StaffWorkspaceContext.Provider>,
+    );
     expect(patientsHtml).toContain('for="staff-patient-search"');
     expect(patientsHtml).toContain('id="staff-patient-search"');
 

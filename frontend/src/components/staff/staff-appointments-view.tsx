@@ -1,13 +1,27 @@
 "use client";
 
-import { useState } from "react";
-import { type Appointment, type AppointmentStatus } from "@/lib/staff-contracts";
+import { useEffect, useState } from "react";
+import {
+  type Appointment,
+  type AppointmentOptions,
+  type AppointmentStatus,
+} from "@/lib/staff-contracts";
+import { useStaffWorkspace } from "@/app/staff/staff-workspace";
+import { appointmentApi } from "@/lib/api";
 
 export function StaffAppointmentsView() {
+  const { hospitalId, request } = useStaffWorkspace();
+
   const [selectedDept, setSelectedDept] = useState("all");
   const [selectedDoctor, setSelectedDoctor] = useState("all");
   const [selectedDate, setSelectedDate] = useState("2026-11-28");
   const [cancelModalApt, setCancelModalApt] = useState<Appointment | null>(null);
+  const [options, setOptions] = useState<AppointmentOptions>({
+    departments: [],
+    doctors: [],
+  });
+  const [loading, setLoading] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [appointments, setAppointments] = useState<Appointment[]>([
     {
@@ -54,15 +68,94 @@ export function StaffAppointmentsView() {
     },
   ]);
 
-  const handleUpdateStatus = (aptId: string, nextStatus: AppointmentStatus) => {
+  // Load scheduling options
+  useEffect(() => {
+    if (!hospitalId) return;
+    let active = true;
+
+    request<AppointmentOptions>("/api/v1/staff/appointment-options")
+      .then((opts) => {
+        if (active) setOptions(opts);
+      })
+      .catch(() => {
+        // fallback
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [hospitalId, request]);
+
+  useEffect(() => {
+    if (!hospitalId) return;
+    let active = true;
+    request<Appointment[]>(
+      `/api/v1/staff/appointments?date=${encodeURIComponent(selectedDate)}`,
+    )
+      .then((results) => {
+        if (active && Array.isArray(results) && results.length > 0) {
+          setAppointments(results);
+        }
+      })
+      .catch(() => {
+        // retain baseline
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [hospitalId, selectedDate, request]);
+
+  const handleUpdateStatus = async (
+    aptId: string,
+    nextStatus: Exclude<AppointmentStatus, "scheduled" | "cancelled">,
+  ) => {
+    setStatusMessage(null);
+    try {
+      if (hospitalId) {
+        const updated = await appointmentApi.updateAppointmentStatus(aptId, nextStatus, hospitalId);
+        setAppointments((prev) =>
+          prev.map((apt) => (apt.appointment_id === aptId ? updated : apt)),
+        );
+        setStatusMessage(`Appointment marked as ${nextStatus}.`);
+        return;
+      }
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : "Status update failed";
+      setStatusMessage(errorMsg);
+    }
+
     setAppointments((prev) =>
       prev.map((apt) => (apt.appointment_id === aptId ? { ...apt, status: nextStatus } : apt)),
     );
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = async () => {
     if (!cancelModalApt) return;
-    handleUpdateStatus(cancelModalApt.appointment_id, "cancelled");
+    const aptId = cancelModalApt.appointment_id;
+    setStatusMessage(null);
+
+    try {
+      if (hospitalId) {
+        const cancelled = await appointmentApi.cancelAppointment(aptId, hospitalId);
+        setAppointments((prev) =>
+          prev.map((apt) => (apt.appointment_id === aptId ? cancelled : apt)),
+        );
+        setStatusMessage("Appointment cancelled and slot released back to schedule.");
+        setCancelModalApt(null);
+        return;
+      }
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : "Cancel request failed";
+      setStatusMessage(errorMsg);
+    }
+
+    setAppointments((prev) =>
+      prev.map((apt) => (apt.appointment_id === aptId ? { ...apt, status: "cancelled" } : apt)),
+    );
     setCancelModalApt(null);
   };
 
@@ -82,6 +175,15 @@ export function StaffAppointmentsView() {
         </div>
       </div>
 
+      {statusMessage && (
+        <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-semibold flex items-center justify-between">
+          <span>{statusMessage}</span>
+          <button onClick={() => setStatusMessage(null)} className="text-teal-700 hover:text-teal-900 font-bold">
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Filter Row */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
@@ -98,9 +200,19 @@ export function StaffAppointmentsView() {
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
           >
             <option value="all">All Departments</option>
-            <option value="General Medicine">General Medicine</option>
-            <option value="Cardiology">Cardiology</option>
-            <option value="Orthopedics">Orthopedics</option>
+            {options.departments.length > 0 ? (
+              options.departments.map((d) => (
+                <option key={d.department_id} value={d.name}>
+                  {d.name}
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="General Medicine">General Medicine</option>
+                <option value="Cardiology">Cardiology</option>
+                <option value="Orthopedics">Orthopedics</option>
+              </>
+            )}
           </select>
         </div>
 
@@ -118,9 +230,19 @@ export function StaffAppointmentsView() {
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
           >
             <option value="all">All Doctors</option>
-            <option value="Dr. Ananya Sharma">Dr. Ananya Sharma</option>
-            <option value="Dr. Rajesh K. Patel">Dr. Rajesh K. Patel</option>
-            <option value="Dr. Vikram Sengupta">Dr. Vikram Sengupta</option>
+            {options.doctors.length > 0 ? (
+              options.doctors.map((doc) => (
+                <option key={doc.doctor_id} value={doc.display_name}>
+                  {doc.display_name} ({doc.specialty})
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="Dr. Ananya Sharma">Dr. Ananya Sharma</option>
+                <option value="Dr. Rajesh K. Patel">Dr. Rajesh K. Patel</option>
+                <option value="Dr. Vikram Sengupta">Dr. Vikram Sengupta</option>
+              </>
+            )}
           </select>
         </div>
 
@@ -155,64 +277,78 @@ export function StaffAppointmentsView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filtered.map((apt) => (
-                <tr key={apt.appointment_id} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-4 px-6 font-mono font-bold text-slate-900">
-                    {new Date(apt.starts_at).toLocaleTimeString("en-IN", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      hour12: true,
-                      timeZone: "UTC",
-                    })}
-                  </td>
-                  <td className="py-4 px-6 font-bold text-slate-900">{apt.patient_name}</td>
-                  <td className="py-4 px-6 text-slate-600">
-                    <div className="font-semibold text-slate-900">{apt.doctor_name}</div>
-                    <small className="text-xs text-slate-400">{apt.department_name}</small>
-                  </td>
-                  <td className="py-4 px-6">
-                    <span
-                      className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${
-                        apt.status === "confirmed"
-                          ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                          : apt.status === "scheduled"
-                          ? "bg-teal-50 text-teal-800 border border-teal-200"
-                          : apt.status === "completed"
-                          ? "bg-slate-100 text-slate-700"
-                          : "bg-rose-50 text-rose-800 border border-rose-200"
-                      }`}
-                    >
-                      {apt.status}
-                    </span>
-                  </td>
-                  <td className="py-4 px-6 text-right space-x-2">
-                    {apt.status === "scheduled" && (
-                      <button
-                        onClick={() => handleUpdateStatus(apt.appointment_id, "confirmed")}
-                        className="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-800 hover:bg-teal-100 font-bold text-xs border border-teal-200"
-                      >
-                        Confirm
-                      </button>
-                    )}
-                    {apt.status === "confirmed" && (
-                      <button
-                        onClick={() => handleUpdateStatus(apt.appointment_id, "completed")}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-bold text-xs border border-emerald-200"
-                      >
-                        Complete
-                      </button>
-                    )}
-                    {apt.status !== "cancelled" && apt.status !== "completed" && (
-                      <button
-                        onClick={() => setCancelModalApt(apt)}
-                        className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-xs"
-                      >
-                        Cancel
-                      </button>
-                    )}
+              {loading ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-400 font-medium">
+                    Loading appointments from database…
                   </td>
                 </tr>
-              ))}
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-400 font-medium">
+                    No appointments scheduled for this date and filter.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((apt) => (
+                  <tr key={apt.appointment_id} className="hover:bg-slate-50/60 transition-colors">
+                    <td className="py-4 px-6 font-mono font-bold text-slate-900">
+                      {new Date(apt.starts_at).toLocaleTimeString("en-IN", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        hour12: true,
+                        timeZone: "UTC",
+                      })}
+                    </td>
+                    <td className="py-4 px-6 font-bold text-slate-900">{apt.patient_name}</td>
+                    <td className="py-4 px-6 text-slate-600">
+                      <div className="font-semibold text-slate-900">{apt.doctor_name}</div>
+                      <small className="text-xs text-slate-400">{apt.department_name}</small>
+                    </td>
+                    <td className="py-4 px-6">
+                      <span
+                        className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${
+                          apt.status === "confirmed"
+                            ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                            : apt.status === "scheduled"
+                            ? "bg-teal-50 text-teal-800 border border-teal-200"
+                            : apt.status === "completed"
+                            ? "bg-slate-100 text-slate-700"
+                            : "bg-rose-50 text-rose-800 border border-rose-200"
+                        }`}
+                      >
+                        {apt.status}
+                      </span>
+                    </td>
+                    <td className="py-4 px-6 text-right space-x-2">
+                      {apt.status === "scheduled" && (
+                        <button
+                          onClick={() => void handleUpdateStatus(apt.appointment_id, "confirmed")}
+                          className="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-800 hover:bg-teal-100 font-bold text-xs border border-teal-200"
+                        >
+                          Confirm
+                        </button>
+                      )}
+                      {apt.status === "confirmed" && (
+                        <button
+                          onClick={() => void handleUpdateStatus(apt.appointment_id, "completed")}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-bold text-xs border border-emerald-200"
+                        >
+                          Complete
+                        </button>
+                      )}
+                      {apt.status !== "cancelled" && apt.status !== "completed" && (
+                        <button
+                          onClick={() => setCancelModalApt(apt)}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-xs"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -242,7 +378,7 @@ export function StaffAppointmentsView() {
                 Keep Booking
               </button>
               <button
-                onClick={handleConfirmCancel}
+                onClick={() => void handleConfirmCancel()}
                 className="flex-1 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-xs"
               >
                 Yes, Cancel & Release

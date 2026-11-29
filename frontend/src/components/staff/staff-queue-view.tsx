@@ -72,6 +72,10 @@ export function StaffQueueView() {
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Queue & Check-in Control</h1>
           <p className="text-sm text-slate-500">Coordinate appointment check-ins and walk-in tokens without automated clinical priority</p>
+          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600">
+            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+            <span>Roadmap Status: Queue persistence endpoints deferred in Backend Stage 2 · Interactive client preview active</span>
+          </div>
         </div>
 
         <button
