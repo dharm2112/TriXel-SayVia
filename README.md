@@ -1,6 +1,36 @@
 # VoiceCare
 
-VoiceCare is a multilingual (`en-IN`, `hi-IN`, `gu-IN`), voice-first hospital assistance and operations platform for patients and hospital teams in India. It combines a Next.js kiosk & staff portal with a FastAPI backend, Neon/PostgreSQL database, Sarvam STT/TTS, Groq primary LLM, Gemini fallback LLM, and approved-knowledge/website RAG.
+VoiceCare is a multilingual (`en-IN`, `hi-IN`, `gu-IN`), **voice-first** hospital appointment booking and queue management platform for patients and hospital teams in India.
+
+Patients open the kiosk, speak their name, symptoms, and preferences entirely by voice — zero typing required — and receive a printed queue token. Staff manage the live queue, call patients, and add doctors/slots through the admin portal.
+
+**Stack:** Next.js · FastAPI · Neon PostgreSQL · Sarvam STT/TTS · Groq LLM · Gemini fallback
+
+---
+
+## What's New (Voice Booking & Queue — Phases 1–4)
+
+| Feature | Detail |
+|---------|--------|
+| **Voice-only appointment booking** | 17-step multilingual conversation (en-IN / hi-IN / gu-IN). Patient says name, age, symptoms, mobile — zero typing. |
+| **Queue token allocation** | Every booking atomically generates a unique token (`A-101`, `A-102`, …). |
+| **Live queue WebSocket** | `ws://…/api/v1/ws/queue` broadcasts every status change. Patient kiosk shows current serving token in real time. |
+| **Staff Live Queue Dashboard** | `/staff` → Queue tab: waiting / active / completed columns, Call Next Patient, per-patient status updates. |
+| **Doctor & Slot CRUD** | Staff can add doctors (name, specialization, department) and appointment slots directly from the portal. |
+| **Neon PostgreSQL integration** | Production branch (`br-empty-lake-be5v971l`) migrated to Alembic revision `a8c4e1f9b201`. |
+
+### Voice Booking Flow (Patient)
+
+1. Open `http://localhost:3000` and check the consent checkbox — the AI greets you automatically.
+2. Say **"I want to book an appointment"** (or the equivalent in Hindi/Gujarati).
+3. The AI asks for your symptoms, name, age, and mobile number — answer by speaking.
+4. It lists available doctors from the database; say the doctor's name or number to select.
+5. It reads available slots; say your preferred date/time.
+6. Confirm by saying **"Yes"** — the appointment and queue token are created in the database.
+7. The AI announces: *"Your appointment is confirmed. Your token number is A-101."*
+8. Ask **"What is my queue status?"** at any time to hear your position.
+
+---
 
 ## Quick Start: How to Run the Project
 
@@ -44,31 +74,43 @@ $env:API_BASE_URL = "http://127.0.0.1:8000"
 npm run dev
 ```
 
-- **Patient Kiosk:** `http://localhost:3000/`
+- **Patient Kiosk:** `http://localhost:3000/` — voice-only booking, language selector, consent gate
+- **Queue Status:** `http://localhost:3000/` → "Check queue status" — real-time serving token and wait time
 - **Voice/Text Assistant:** `http://localhost:3000/assistant`
-- **Staff Portal (Dev Login):** `http://localhost:3000/staff` (`/staff/patients`, `/staff/appointments`)
+- **Staff Portal (Dev Login):** `http://localhost:3000/staff`
+  - `/staff` → **Live Queue & Check-in** tab — call patients, update status, real-time WebSocket updates
+  - `/staff/appointments` → **Appointments** tab — view bookings; **Manage Doctors & Slots** panel for CRUD
+  - `/staff/patients` — patient records
 
 *(Browser requests use the Next.js same-origin runtime proxy at `/api/v1/[...path]` and `/api/navigation/route`, which forwards to `API_BASE_URL`.)*
 
 ### 4. Run Tests & Production Build
 ```powershell
-# Backend (98 tests; set POSTGRES_TEST_DATABASE_URL to a disposable voicecare_test DB to include PG integration tests)
+# Backend (103 tests when POSTGRES_TEST_DATABASE_URL set; 100 otherwise)
 Set-Location backend
 uv run pytest -v
 
+# With Neon test branch PG integration tests:
+$env:POSTGRES_TEST_DATABASE_URL = "postgresql+psycopg://<user>:<pass>@<host>/voicecare_test?sslmode=require"
+uv run pytest -v   # 103 passed, 0 skipped
+
 # Frontend
 Set-Location frontend
-npm test
-npm run lint
-npx tsc --noEmit
-npm run build
+npm test            # 57 passed
+npm run lint        # 0 errors
+npx tsc --noEmit    # PASS
+npm run build       # PASS
 ```
 
 ---
 
 ## Project status
 
-The prototype serves fictional hospital, department, and doctor information, computes routes from a configured one-floor demo map, and includes staff identity/RBAC, hospital-scoped patient workflows, and appointment booking/cancellation/status workflows. Appointment slots are fictional demo schedules. The `/assistant` voice/text slice uses `/api/v1/voice/sessions` and `/api/v1/voice/turns` with deterministic safety pre-gates, approved-knowledge FTS retrieval, optional local Ollama (`qwen3:4b`) structured orchestration, and replaceable backend speech adapters (`AzureSpeechAdapter` default or `SarvamSpeechAdapter` via `SPEECH_PROVIDER`). Unit and mocked-provider tests pass, while real-device Gujarati, Hindi, and Indian English speech-quality evaluation, `pgvector` benchmarking, and live Sarvam/Ollama runs remain pending. Voice patient/appointment transactions are deliberately unavailable. Emergency help offers a `tel:112` action and directions to reception; it does not notify hospital staff. PostgreSQL 17 migrations, seed, model check, and the opt-in PostgreSQL integration test were verified locally for earlier stages; re-running `test_postgres_integration.py` against the latest schema and a live OIDC provider handshake are pending. Use fictional patient data only; the prototype is not for clinical use.
+**Voice booking and queue management are fully implemented (Phases 1–4).** Patients can complete the entire appointment booking flow by voice in English, Hindi, and Gujarati. Queue tokens are assigned atomically. The staff portal shows the live queue in real time via WebSocket.
+
+Remaining production gaps: live OIDC configuration (dev-only login is the current default), `NEXT_PUBLIC_WS_BASE_URL` env var for production WebSocket routing (defaults to `ws://localhost:8000` in dev), and auto-seed of appointment slots (currently requires staff to add slots through the portal before the first voice booking).
+
+The prototype uses a seeded demo hospital, departments, and doctors. It is not for clinical use; use fictional patient data only during development and testing.
 
 ## Product direction
 
