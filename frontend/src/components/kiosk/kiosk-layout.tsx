@@ -42,6 +42,15 @@ export function KioskLayout({
 
   const t = TRANSLATIONS[language];
 
+  // Synchronize document root lang with the active kiosk language
+  useEffect(() => {
+    const previousLanguage = document.documentElement.lang;
+    document.documentElement.lang = language;
+    return () => {
+      document.documentElement.lang = previousLanguage;
+    };
+  }, [language]);
+
   // Inactivity Timer (90 seconds of no interaction -> prompts countdown)
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 

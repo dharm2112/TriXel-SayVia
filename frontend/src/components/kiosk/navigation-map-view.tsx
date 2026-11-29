@@ -125,10 +125,14 @@ export function NavigationMapView({
         <div className="lg:col-span-5 space-y-5 bg-white p-6 rounded-2xl border border-slate-200/90 shadow-2xs">
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label
+                htmlFor="nav-origin"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
                 {t.originLabel}
               </label>
               <select
+                id="nav-origin"
                 value={originId}
                 onChange={(e) => setOriginId(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
@@ -142,10 +146,14 @@ export function NavigationMapView({
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label
+                htmlFor="nav-destination"
+                className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5"
+              >
                 {t.destinationLabel}
               </label>
               <select
+                id="nav-destination"
                 value={destId}
                 onChange={(e) => setDestId(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
@@ -159,15 +167,19 @@ export function NavigationMapView({
             </div>
 
             {/* Accessible route toggle */}
-            <label className="flex items-center gap-3 p-3.5 rounded-xl border border-teal-200 bg-teal-50/60 cursor-pointer min-h-[52px]">
+            <label
+              htmlFor="nav-accessible-route"
+              className="flex items-center gap-3 p-3.5 rounded-xl border border-teal-200 bg-teal-50/60 cursor-pointer min-h-[52px]"
+            >
               <input
+                id="nav-accessible-route"
                 type="checkbox"
                 checked={accessibleOnly}
                 onChange={(e) => setAccessibleOnly(e.target.checked)}
                 className="w-5 h-5 rounded text-teal-700 focus:ring-teal-600"
               />
               <div className="flex items-center gap-2 text-sm font-bold text-teal-950">
-                <Accessibility className="w-4 h-4 text-teal-700" />
+                <Accessibility className="w-4 h-4 text-teal-700" aria-hidden="true" />
                 <span>{t.accessibleRouteToggle}</span>
               </div>
             </label>
@@ -305,9 +317,20 @@ export function NavigationMapView({
                 return (
                   <g
                     key={loc.location_id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Set destination to ${loc.name}`}
                     onClick={() => {
                       if (originId !== loc.location_id) {
                         setDestId(loc.location_id);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        if (originId !== loc.location_id) {
+                          setDestId(loc.location_id);
+                        }
                       }
                     }}
                     className="cursor-pointer transition-transform hover:scale-110"

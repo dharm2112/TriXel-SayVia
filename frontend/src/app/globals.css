@@ -59,7 +59,7 @@
 }
 
 /* Focus outline for high-contrast accessibility */
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role="button"]:focus-visible {
   outline: 2.5px solid #0f766e;
   outline-offset: 3px;
 }
@@ -78,4 +78,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .animate-map-beacon {
   animation: map-beacon 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-map-beacon,
+  .animate-pulse,
+  .animate-spin,
+  .animate-ping,
+  .animate-bounce {
+    animation: none !important;
+  }
 }

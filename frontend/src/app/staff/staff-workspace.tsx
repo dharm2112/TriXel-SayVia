@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchWithTimeout } from "@/lib/fetch-utils";
 import Link from "next/link";
 import {
   createContext,
@@ -90,15 +91,12 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<StaffIdentity | null>(null);
   const [hospitalId, setHospitalId] = useState("");
   const [dashboard, setDashboard] = useState<StaffDashboard | null>(null);
-  const [loading, setLoading] = useState(Boolean(API_BASE_URL));
-  const [error, setError] = useState(
-    API_BASE_URL ? "" : "The staff API is not configured.",
-  );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!API_BASE_URL) return;
     let active = true;
-    void fetch(`${API_BASE_URL}/api/v1/auth/me`, { credentials: "include" })
+    void fetchWithTimeout(`${API_BASE_URL}/api/v1/auth/me`, { credentials: "include" })
       .then(async (response) => {
         if (!active) return;
         if (!response.ok) {
@@ -127,9 +125,9 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!API_BASE_URL || !hospitalId || !identity) return;
+    if (!hospitalId || !identity) return;
     let active = true;
-    void fetch(`${API_BASE_URL}/api/v1/staff/dashboard`, {
+    void fetchWithTimeout(`${API_BASE_URL}/api/v1/staff/dashboard`, {
       credentials: "include",
       headers: { "X-Hospital-ID": hospitalId },
     })
@@ -159,7 +157,7 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
 
   const request = useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-      if (!API_BASE_URL || !hospitalId) {
+      if (!hospitalId) {
         throw new Error("Select an active hospital membership first.");
       }
       const method = (init.method ?? "GET").toUpperCase();
@@ -174,7 +172,7 @@ export function StaffWorkspace({ children }: { children: ReactNode }) {
         headers.set("X-CSRF-Token", csrfToken);
       }
 
-      const response = await fetch(`${API_BASE_URL}${path}`, {
+      const response = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
         ...init,
         method,
         headers,

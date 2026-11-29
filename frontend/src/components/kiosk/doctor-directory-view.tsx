@@ -61,8 +61,12 @@ export function DoctorDirectoryView({
 
         {/* Search Input */}
         <div className="w-full sm:w-80 relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <label htmlFor="doctor-search-input" className="sr-only">
+            Search physician or specialty
+          </label>
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
           <input
+            id="doctor-search-input"
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

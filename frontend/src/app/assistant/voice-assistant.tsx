@@ -3,6 +3,11 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  fetchWithTimeout,
+  VOICE_AUDIO_TIMEOUT_MS,
+} from "@/lib/fetch-utils";
+import {
   AssistantTurnResultSchema,
   convertRecordingToWav,
   toAssistantReply,
@@ -208,14 +213,18 @@ export function VoiceAssistant() {
   }, [language]);
 
   async function ensureVoiceSession(): Promise<string | null> {
-    if (!API_BASE_URL || !hasConsent) return null;
+    if (!hasConsent) return null;
     if (voiceSessionTokenRef.current) return voiceSessionTokenRef.current;
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/voice/sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language, consent_acknowledged: true }),
-      });
+      const response = await fetchWithTimeout(
+        `${API_BASE_URL}/api/v1/voice/sessions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language, consent_acknowledged: true }),
+        },
+        DEFAULT_FETCH_TIMEOUT_MS,
+      );
       if (!response.ok) return null;
       const parsed = VoiceSessionCreateResponseSchema.safeParse(await response.json());
       if (!parsed.success) return null;
@@ -240,11 +249,6 @@ export function VoiceAssistant() {
       setStatus(copy.noMicrophone);
       return;
     }
-    if (!API_BASE_URL) {
-      setStatus("The voice assistant API is not configured.");
-      return;
-    }
-
     const recordingGeneration = ++recordingGenerationRef.current;
     discardRecordingRef.current = false;
     try {
@@ -324,7 +328,7 @@ export function VoiceAssistant() {
       const sessionToken = await ensureVoiceSession();
       const headers: Record<string, string> = { "Content-Type": "audio/wav" };
       if (sessionToken) headers["X-Voice-Session"] = sessionToken;
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${API_BASE_URL}/api/v1/voice/transcribe?language=${encodeURIComponent(language)}`,
         {
           method: "POST",
@@ -332,6 +336,7 @@ export function VoiceAssistant() {
           body: wav,
           signal: abortController.signal,
         },
+        VOICE_AUDIO_TIMEOUT_MS,
       );
       if (response.status === 401) voiceSessionTokenRef.current = null;
       const body: unknown = await response.json();
@@ -375,11 +380,6 @@ export function VoiceAssistant() {
       setStatus(copy.emptyTranscript);
       return;
     }
-    if (!API_BASE_URL) {
-      setStatus("The assistant API is not configured.");
-      return;
-    }
-
     setIsSending(true);
     const sessionGeneration = sessionGenerationRef.current;
     setStatus("");
@@ -394,11 +394,15 @@ export function VoiceAssistant() {
       const sessionToken = await ensureVoiceSession();
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (sessionToken) headers["X-Voice-Session"] = sessionToken;
-      const response = await fetch(`${API_BASE_URL}/api/v1/voice/turns`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ text: submittedQuestion, language }),
-      });
+      const response = await fetchWithTimeout(
+        `${API_BASE_URL}/api/v1/voice/turns`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ text: submittedQuestion, language }),
+        },
+        DEFAULT_FETCH_TIMEOUT_MS,
+      );
       if (response.status === 401) voiceSessionTokenRef.current = null;
       const body: unknown = await response.json();
       if (sessionGeneration !== sessionGenerationRef.current) return;
@@ -431,7 +435,7 @@ export function VoiceAssistant() {
 
   async function playResponse(replyOverride?: AssistantReply) {
     const responseReply = replyOverride ?? reply;
-    if (!responseReply || !API_BASE_URL || isMuted) return;
+    if (!responseReply || isMuted) return;
     const sessionGeneration = sessionGenerationRef.current;
     const abortController = new AbortController();
     audioRequestAbortRef.current?.abort();
@@ -439,12 +443,16 @@ export function VoiceAssistant() {
     setIsSynthesizing(true);
     setStatus("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/voice/synthesize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: responseReply.text, language: responseReply.language }),
-        signal: abortController.signal,
-      });
+      const response = await fetchWithTimeout(
+        `${API_BASE_URL}/api/v1/voice/synthesize`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: responseReply.text, language: responseReply.language }),
+          signal: abortController.signal,
+        },
+        VOICE_AUDIO_TIMEOUT_MS,
+      );
       if (sessionGeneration !== sessionGenerationRef.current) return;
       if (!response.ok) {
         const body: unknown = await response.json();
@@ -529,12 +537,16 @@ export function VoiceAssistant() {
     setStatus("");
     const activeToken = voiceSessionTokenRef.current;
     voiceSessionTokenRef.current = null;
-    if (API_BASE_URL && activeToken) {
-      void fetch(`${API_BASE_URL}/api/v1/voice/sessions/current`, {
-        method: "DELETE",
-        headers: { "X-Voice-Session": activeToken },
-        cache: "no-store",
-      }).catch(() => undefined);
+    if (activeToken) {
+      void fetchWithTimeout(
+        `${API_BASE_URL}/api/v1/voice/sessions/current`,
+        {
+          method: "DELETE",
+          headers: { "X-Voice-Session": activeToken },
+          cache: "no-store",
+        },
+        DEFAULT_FETCH_TIMEOUT_MS,
+      ).catch(() => undefined);
     }
   }
 
@@ -564,7 +576,7 @@ export function VoiceAssistant() {
           }}
         >
           {VOICE_LANGUAGES.map((item) => (
-            <option key={item.value} value={item.value}>{item.label}</option>
+            <option key={item.value} value={item.value} lang={item.value}>{item.label}</option>
           ))}
         </select>
       </label>

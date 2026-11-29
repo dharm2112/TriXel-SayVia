@@ -4,6 +4,7 @@ import {
   RouteRequestSchema,
   RouteResponseSchema,
 } from "@/lib/directory";
+import { fetchWithTimeout } from "@/lib/fetch-utils";
 
 export async function POST(request: Request) {
   const parsedBody = RouteRequestSchema.safeParse(await request.json().catch(() => null));
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
 
   let response: Response;
   try {
-    response = await fetch(new URL("/api/v1/navigation/routes", apiBaseUrl), {
+    response = await fetchWithTimeout(new URL("/api/v1/navigation/routes", apiBaseUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(parsedBody.data),

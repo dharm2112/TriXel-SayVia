@@ -56,8 +56,12 @@ export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
       {/* Token Search Form */}
       <form onSubmit={handleSearch} className="max-w-xl flex gap-3">
         <div className="relative flex-1">
-          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+          <label htmlFor="queue-token-input" className="sr-only">
+            {t.enterTokenPlaceholder}
+          </label>
+          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
           <input
+            id="queue-token-input"
             type="text"
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
@@ -74,7 +78,7 @@ export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
       </form>
 
       {/* Live Operational Board Cards */}
-      <div className="grid md:grid-cols-2 gap-6 max-w-4xl">
+      <div className="grid md:grid-cols-2 gap-6 max-w-4xl" aria-live="polite">
         {/* Currently Serving Board */}
         <div className="p-6 rounded-2xl bg-white border border-slate-200/90 shadow-2xs flex flex-col justify-between">
           <div>

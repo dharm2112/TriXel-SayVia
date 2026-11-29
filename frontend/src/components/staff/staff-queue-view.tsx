@@ -176,18 +176,29 @@ export function StaffQueueView() {
 
       {/* Walk-in Modal */}
       {isWalkInModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="walkin-dialog-title"
+        >
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 animate-in zoom-in-95">
-            <h3 className="text-xl font-bold text-slate-900">Issue Walk-in Queue Token</h3>
+            <h3 id="walkin-dialog-title" className="text-xl font-bold text-slate-900">
+              Issue Walk-in Queue Token
+            </h3>
             <p className="text-xs text-slate-500 font-medium">
               Creates a synthetic queue token for unscheduled outpatients. Fictional demo token.
             </p>
             <form onSubmit={handleCreateWalkIn} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                <label
+                  htmlFor="staff-walkin-dept"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                >
                   Department
                 </label>
                 <select
+                  id="staff-walkin-dept"
                   value={walkInDept}
                   onChange={(e) => setWalkInDept(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
@@ -221,20 +232,33 @@ export function StaffQueueView() {
 
       {/* Audit Reason Modal for Queue Changes */}
       {auditReasonModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="queue-audit-dialog-title"
+        >
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 animate-in zoom-in-95">
-            <h3 className="text-lg font-bold text-slate-900">Record Operational Change Reason</h3>
+            <h3 id="queue-audit-dialog-title" className="text-lg font-bold text-slate-900">
+              Record Operational Change Reason
+            </h3>
             <p className="text-xs text-slate-600 font-medium">
               Hospital audit requirements: Please provide a safe operational reason code for updating this token to <strong>{auditReasonModal.nextStatus}</strong>.
             </p>
-            <input
-              type="text"
-              required
-              value={auditReason}
-              onChange={(e) => setAuditReason(e.target.value)}
-              placeholder="e.g., consultation concluded, or patient departed"
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-            />
+            <div>
+              <label htmlFor="staff-queue-audit-reason" className="sr-only">
+                Operational change reason
+              </label>
+              <input
+                id="staff-queue-audit-reason"
+                type="text"
+                required
+                value={auditReason}
+                onChange={(e) => setAuditReason(e.target.value)}
+                placeholder="e.g., consultation concluded, or patient departed"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
             <div className="flex gap-3 pt-2">
               <button
                 onClick={() => setAuditReasonModal(null)}

@@ -335,6 +335,8 @@ export function KioskHome({
               state={voiceState}
               size={240}
               onClick={handleToggleVoice}
+              ariaLabel={voiceState === "listening" ? t.tapToStop : t.tapToSpeak}
+              ariaPressed={voiceState === "listening"}
               className="drop-shadow-[0_0_35px_rgba(20,184,166,0.3)]"
             />
 
@@ -422,7 +424,10 @@ export function KioskHome({
 
           {/* Live Transcript Display */}
           {transcript && (
-            <div className="mt-6 w-full max-w-xl p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 text-left animate-in fade-in duration-150">
+            <div
+              className="mt-6 w-full max-w-xl p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 text-left animate-in fade-in duration-150"
+              aria-live="polite"
+            >
               <span className="text-[10px] font-bold uppercase tracking-wider text-teal-300 block mb-1">
                 You asked:
               </span>
@@ -432,7 +437,10 @@ export function KioskHome({
 
           {/* Spoken Verified Reply */}
           {assistantReply && (
-            <div className="mt-4 w-full max-w-xl p-5 rounded-2xl bg-teal-800/90 backdrop-blur-md border border-teal-400/40 text-left shadow-xl animate-in zoom-in-95 duration-200">
+            <div
+              className="mt-4 w-full max-w-xl p-5 rounded-2xl bg-teal-800/90 backdrop-blur-md border border-teal-400/40 text-left shadow-xl animate-in zoom-in-95 duration-200"
+              aria-live="polite"
+            >
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200">
                   VoiceCare Verified Response
@@ -453,8 +461,12 @@ export function KioskHome({
             className="mt-6 w-full max-w-xl flex items-center gap-2"
           >
             <div className="relative flex-1">
-              <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-teal-300/60" />
+              <label htmlFor="kiosk-text-input" className="sr-only">
+                {t.typeQuestionPlaceholder}
+              </label>
+              <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-teal-300/60" aria-hidden="true" />
               <input
+                id="kiosk-text-input"
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
@@ -471,8 +483,12 @@ export function KioskHome({
           </form>
 
           {/* Consent Checkbox */}
-          <label className="mt-4 flex items-center gap-2 text-xs text-teal-200/80 font-medium cursor-pointer select-none">
+          <label
+            htmlFor="kiosk-voice-consent"
+            className="mt-4 flex items-center gap-2 text-xs text-teal-200/80 font-medium cursor-pointer select-none"
+          >
             <input
+              id="kiosk-voice-consent"
               type="checkbox"
               checked={hasAudioConsent}
               onChange={(e) => setHasAudioConsent(e.target.checked)}

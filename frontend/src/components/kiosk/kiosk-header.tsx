@@ -45,33 +45,29 @@ export function KioskHeader({
     <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-2xs px-4 lg:px-8 py-3 transition-all">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
         {/* Left: Brand Identity */}
-        <div
-          className="flex items-center gap-3.5 cursor-pointer group select-none"
+        <button
+          type="button"
+          className="flex items-center gap-3.5 cursor-pointer group select-none text-left bg-transparent border-0 p-0 rounded-xl"
           onClick={onHomeClick}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") onHomeClick?.();
-          }}
           aria-label="VoiceCare Home"
         >
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-800 text-white shadow-md shadow-teal-900/10 group-hover:bg-teal-900 transition-colors">
-            <Activity className="w-6 h-6 text-teal-200 stroke-[2.2]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-800 text-white shadow-md shadow-teal-900/10 group-hover:bg-teal-900 transition-colors">
+            <Activity className="w-6 h-6 text-teal-200 stroke-[2.2]" aria-hidden="true" />
+          </span>
+          <span className="block">
+            <span className="flex items-center gap-2">
               <span className="text-xl font-black tracking-tight text-slate-900">
                 VoiceCare
               </span>
               <span className="hidden sm:inline-block text-[10px] font-bold tracking-widest uppercase px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/70 font-mono">
                 Patient Kiosk
               </span>
-            </div>
-            <p className="text-xs sm:text-sm font-semibold text-slate-500 line-clamp-1 max-w-[260px] sm:max-w-md">
+            </span>
+            <span className="block text-xs sm:text-sm font-semibold text-slate-500 line-clamp-1 max-w-[260px] sm:max-w-md">
               {hospitalName}
-            </p>
-          </div>
-        </div>
+            </span>
+          </span>
+        </button>
 
         {/* Center: Live Clock */}
         <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200/80 text-xs font-mono font-semibold text-slate-700">
@@ -90,6 +86,7 @@ export function KioskHeader({
                 <button
                   key={item.value}
                   type="button"
+                  lang={item.value}
                   onClick={() => onLanguageChange(item.value)}
                   className={`px-3 py-2 text-xs sm:text-sm font-bold rounded-lg transition-all min-h-[44px] ${
                     active

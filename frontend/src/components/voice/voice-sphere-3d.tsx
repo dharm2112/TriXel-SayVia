@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
 export type AssistantVisualState = "idle" | "listening" | "processing" | "speaking" | "error";
@@ -10,6 +10,19 @@ interface VoiceSphere3DProps {
   size?: number;
   className?: string;
   onClick?: () => void;
+  ariaLabel?: string;
+  ariaPressed?: boolean;
+}
+
+/** Triggers voice sphere click action on Enter or Space without scrolling the page. */
+export function handleVoiceSphereKeyDown(
+  event: Pick<KeyboardEvent<HTMLElement>, "key" | "preventDefault">,
+  onClick?: () => void,
+): void {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    onClick?.();
+  }
 }
 
 export function VoiceSphere3D({
@@ -17,6 +30,8 @@ export function VoiceSphere3D({
   size = 280,
   className = "",
   onClick,
+  ariaLabel,
+  ariaPressed,
 }: VoiceSphere3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglSupported, setWebglSupported] = useState(true);
@@ -192,24 +207,32 @@ export function VoiceSphere3D({
     };
   }, [state, size, reducedMotion]);
 
+  const accessibleName = ariaLabel ?? `Voice Assistant Status: ${state}`;
+
   // Graceful CSS/SVG Fallback if WebGL unavailable or user prefers reduced motion
   if (!webglSupported || reducedMotion) {
     const pulseColors: Record<AssistantVisualState, string> = {
       idle: "bg-teal-600 shadow-teal-500/30",
-      listening: "bg-emerald-500 shadow-emerald-500/50 animate-pulse",
-      processing: "bg-sky-500 shadow-sky-500/40 animate-spin",
+      listening: reducedMotion
+        ? "bg-emerald-500 shadow-emerald-500/50"
+        : "bg-emerald-500 shadow-emerald-500/50 animate-pulse",
+      processing: reducedMotion
+        ? "bg-sky-500 shadow-sky-500/40"
+        : "bg-sky-500 shadow-sky-500/40 animate-spin",
       speaking: "bg-teal-500 shadow-teal-400/50",
       error: "bg-rose-500 shadow-rose-500/40",
     };
 
     return (
       <div
-        className={`voice-sphere-fallback relative flex items-center justify-center cursor-pointer ${className}`}
+        className={`voice-sphere-fallback relative flex items-center justify-center cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300 ${className}`}
         style={{ width: size, height: size }}
         onClick={onClick}
+        onKeyDown={(e) => handleVoiceSphereKeyDown(e, onClick)}
         role="button"
         tabIndex={0}
-        aria-label={`Voice Assistant Status: ${state}`}
+        aria-label={accessibleName}
+        aria-pressed={ariaPressed}
       >
         <div
           className={`w-36 h-36 rounded-full transition-all duration-500 shadow-2xl flex items-center justify-center ${pulseColors[state]}`}
@@ -220,6 +243,7 @@ export function VoiceSphere3D({
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
+              aria-hidden="true"
             >
               <path
                 strokeLinecap="round"
@@ -237,12 +261,14 @@ export function VoiceSphere3D({
   return (
     <div
       ref={containerRef}
-      className={`voice-sphere-3d relative cursor-pointer flex items-center justify-center select-none ${className}`}
+      className={`voice-sphere-3d relative cursor-pointer flex items-center justify-center select-none rounded-full focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300 ${className}`}
       style={{ width: size, height: size }}
       onClick={onClick}
+      onKeyDown={(e) => handleVoiceSphereKeyDown(e, onClick)}
       role="button"
       tabIndex={0}
-      aria-label={`Voice Assistant Status: ${state}`}
+      aria-label={accessibleName}
+      aria-pressed={ariaPressed}
     />
   );
 }

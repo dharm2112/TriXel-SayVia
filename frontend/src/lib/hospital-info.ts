@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fetchWithTimeout } from "@/lib/fetch-utils";
 
 export const HospitalInfoSchema = z
   .object({
@@ -16,7 +17,7 @@ export const HospitalInfoSchema = z
 export type HospitalInfo = z.infer<typeof HospitalInfoSchema>;
 
 export async function getHospitalInfo(apiBaseUrl: string): Promise<HospitalInfo> {
-  const response = await fetch(new URL("/api/v1/hospital-info", apiBaseUrl), {
+  const response = await fetchWithTimeout(new URL("/api/v1/hospital-info", apiBaseUrl), {
     cache: "no-store",
   });
 

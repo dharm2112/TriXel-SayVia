@@ -78,10 +78,12 @@ export function StaffShell() {
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setSidebarOpen(false)}
               className="lg:hidden text-slate-400 hover:text-white"
+              aria-label="Close sidebar"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
 
@@ -147,10 +149,15 @@ export function StaffShell() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400 hidden sm:inline">
+            <label
+              htmlFor="staff-active-facility"
+              className="text-xs font-bold uppercase tracking-wider text-slate-400 hidden sm:inline"
+            >
               Active Facility:
-            </span>
+            </label>
             <select
+              id="staff-active-facility"
+              aria-label="Active Facility"
               value={selectedHospital}
               onChange={(e) => setSelectedHospital(e.target.value)}
               className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-slate-50 focus:ring-2 focus:ring-teal-600 max-w-[220px] sm:max-w-none truncate"

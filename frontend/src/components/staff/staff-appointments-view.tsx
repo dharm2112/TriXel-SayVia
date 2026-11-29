@@ -85,10 +85,14 @@ export function StaffAppointmentsView() {
       {/* Filter Row */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <label
+            htmlFor="staff-apt-department"
+            className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1"
+          >
             Department
           </label>
           <select
+            id="staff-apt-department"
             value={selectedDept}
             onChange={(e) => setSelectedDept(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
@@ -101,10 +105,14 @@ export function StaffAppointmentsView() {
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <label
+            htmlFor="staff-apt-doctor"
+            className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1"
+          >
             Doctor
           </label>
           <select
+            id="staff-apt-doctor"
             value={selectedDoctor}
             onChange={(e) => setSelectedDoctor(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
@@ -117,10 +125,14 @@ export function StaffAppointmentsView() {
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <label
+            htmlFor="staff-apt-date"
+            className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1"
+          >
             Date
           </label>
           <input
+            id="staff-apt-date"
             type="date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
@@ -208,9 +220,16 @@ export function StaffAppointmentsView() {
 
       {/* Cancel Confirmation Modal */}
       {cancelModalApt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-apt-dialog-title"
+        >
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4 animate-in zoom-in-95">
-            <h3 className="text-xl font-bold text-slate-900">Cancel Appointment Reservation?</h3>
+            <h3 id="cancel-apt-dialog-title" className="text-xl font-bold text-slate-900">
+              Cancel Appointment Reservation?
+            </h3>
             <p className="text-sm text-slate-600">
               Cancelling will update status to <strong>cancelled</strong>, create an audited event, and atomically release slot{" "}
               <code className="text-xs bg-slate-100 p-1 rounded font-mono">{cancelModalApt.slot_id}</code> back to available.

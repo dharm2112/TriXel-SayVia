@@ -51,6 +51,7 @@ export function AppointmentBookingFlow({
   const [dob, setDob] = useState("1988-06-15");
   const [gender, setGender] = useState("female");
   const [mobile, setMobile] = useState("9876543210");
+  const [patientFormError, setPatientFormError] = useState("");
 
   // State after booking
   const [bookingRef, setBookingRef] = useState<string>("");
@@ -111,23 +112,38 @@ export function AppointmentBookingFlow({
 
         {/* Step Indicator */}
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 overflow-x-auto pb-1">
-          <span className={`px-2.5 py-1 rounded-md ${step === "doctor" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+          <span
+            aria-current={step === "doctor" ? "step" : undefined}
+            className={`px-2.5 py-1 rounded-md ${step === "doctor" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}
+          >
             {t.stepDoctor}
           </span>
-          <span>›</span>
-          <span className={`px-2.5 py-1 rounded-md ${step === "date" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+          <span aria-hidden="true">›</span>
+          <span
+            aria-current={step === "date" ? "step" : undefined}
+            className={`px-2.5 py-1 rounded-md ${step === "date" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}
+          >
             {t.stepDate}
           </span>
-          <span>›</span>
-          <span className={`px-2.5 py-1 rounded-md ${step === "time" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+          <span aria-hidden="true">›</span>
+          <span
+            aria-current={step === "time" ? "step" : undefined}
+            className={`px-2.5 py-1 rounded-md ${step === "time" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}
+          >
             {t.stepTime}
           </span>
-          <span>›</span>
-          <span className={`px-2.5 py-1 rounded-md ${step === "patient" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+          <span aria-hidden="true">›</span>
+          <span
+            aria-current={step === "patient" ? "step" : undefined}
+            className={`px-2.5 py-1 rounded-md ${step === "patient" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}
+          >
             {t.stepPatient}
           </span>
-          <span>›</span>
-          <span className={`px-2.5 py-1 rounded-md ${step === "review" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}>
+          <span aria-hidden="true">›</span>
+          <span
+            aria-current={step === "review" ? "step" : undefined}
+            className={`px-2.5 py-1 rounded-md ${step === "review" ? "bg-teal-800 text-white font-bold" : "bg-slate-100"}`}
+          >
             {t.stepReview}
           </span>
         </div>
@@ -287,24 +303,53 @@ export function AppointmentBookingFlow({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!patientName.trim()) return;
+              if (!patientName.trim()) {
+                setPatientFormError("Enter the patient's full name before continuing.");
+                return;
+              }
+              if (!mobile.trim()) {
+                setPatientFormError("Enter a mobile number before continuing.");
+                return;
+              }
+              setPatientFormError("");
               setStep("review");
             }}
             className="space-y-6 max-w-2xl bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs"
           >
             <h2 className="text-2xl font-bold text-slate-900">{t.patientDetailsTitle}</h2>
             <p className="text-sm text-slate-500 font-medium">
-              For this hospital prototype, enter fictional patient contact information.
+              For this hospital prototype, enter fictional patient contact information. Fields marked * are required.
             </p>
+
+            {patientFormError ? (
+              <p
+                id="booking-form-error"
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm font-semibold text-rose-800"
+              >
+                {patientFormError}
+              </p>
+            ) : null}
 
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">{t.fullNameLabel} *</label>
+                <label
+                  htmlFor="booking-full-name"
+                  className="block text-sm font-bold text-slate-700 mb-1"
+                >
+                  {t.fullNameLabel} *
+                </label>
                 <input
+                  id="booking-full-name"
                   type="text"
                   required
+                  aria-invalid={Boolean(patientFormError && !patientName.trim())}
+                  aria-describedby={patientFormError ? "booking-form-error" : undefined}
                   value={patientName}
-                  onChange={(e) => setPatientName(e.target.value)}
+                  onChange={(e) => {
+                    setPatientName(e.target.value);
+                    if (patientFormError) setPatientFormError("");
+                  }}
                   placeholder="e.g. Ramesh Chandra Shah"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
                 />
@@ -312,8 +357,14 @@ export function AppointmentBookingFlow({
 
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1">{t.dobLabel}</label>
+                  <label
+                    htmlFor="booking-dob"
+                    className="block text-sm font-bold text-slate-700 mb-1"
+                  >
+                    {t.dobLabel}
+                  </label>
                   <input
+                    id="booking-dob"
                     type="date"
                     value={dob}
                     onChange={(e) => setDob(e.target.value)}
@@ -322,8 +373,14 @@ export function AppointmentBookingFlow({
                 </div>
 
                 <div>
-                  <label className="block text-sm font-bold text-slate-700 mb-1">{t.genderLabel}</label>
+                  <label
+                    htmlFor="booking-gender"
+                    className="block text-sm font-bold text-slate-700 mb-1"
+                  >
+                    {t.genderLabel}
+                  </label>
                   <select
+                    id="booking-gender"
                     value={gender}
                     onChange={(e) => setGender(e.target.value)}
                     className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
@@ -337,12 +394,23 @@ export function AppointmentBookingFlow({
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-700 mb-1">{t.mobileLabel} *</label>
+                <label
+                  htmlFor="booking-mobile"
+                  className="block text-sm font-bold text-slate-700 mb-1"
+                >
+                  {t.mobileLabel} *
+                </label>
                 <input
+                  id="booking-mobile"
                   type="tel"
                   required
+                  aria-invalid={Boolean(patientFormError && !mobile.trim())}
+                  aria-describedby={patientFormError ? "booking-form-error" : undefined}
                   value={mobile}
-                  onChange={(e) => setMobile(e.target.value)}
+                  onChange={(e) => {
+                    setMobile(e.target.value);
+                    if (patientFormError) setPatientFormError("");
+                  }}
                   placeholder="10-digit mobile number"
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-slate-900 focus:ring-2 focus:ring-teal-600 min-h-[50px]"
                 />

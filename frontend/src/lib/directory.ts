@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fetchWithTimeout } from "@/lib/fetch-utils";
 
 const DepartmentSchema = z
   .object({
@@ -65,7 +66,7 @@ async function getApiList<T>(
   path: string,
   schema: z.ZodType<T[]>,
 ): Promise<T[]> {
-  const response = await fetch(new URL(path, apiBaseUrl), { cache: "no-store" });
+  const response = await fetchWithTimeout(new URL(path, apiBaseUrl), { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Hospital directory request failed with status ${response.status}.`);
   }

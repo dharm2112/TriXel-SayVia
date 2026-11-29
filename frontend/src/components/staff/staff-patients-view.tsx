@@ -129,7 +129,11 @@ export function StaffPatientsView() {
 
       {/* Search Bar */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
+        <label htmlFor="staff-patient-search" className="sr-only">
+          Search by Patient Name, ID, or Masked Mobile
+        </label>
         <input
+          id="staff-patient-search"
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -183,27 +187,46 @@ export function StaffPatientsView() {
 
       {/* Patient Registration Modal */}
       {isRegisterOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="register-patient-dialog-title"
+        >
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-5 animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-xl font-bold text-slate-900">Register Synthetic Patient Record</h3>
-              <button onClick={() => setIsRegisterOpen(false)} className="text-slate-400 hover:text-slate-600 text-lg">
+              <h3 id="register-patient-dialog-title" className="text-xl font-bold text-slate-900">
+                Register Synthetic Patient Record
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsRegisterOpen(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg"
+                aria-label="Close registration modal"
+              >
                 ✕
               </button>
             </div>
 
             {duplicateWarning && (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 font-semibold leading-relaxed">
+              <div
+                role="alert"
+                className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 font-semibold leading-relaxed"
+              >
                 ⚠️ {duplicateWarning}
               </div>
             )}
 
             <form onSubmit={handleRegisterPatient} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                <label
+                  htmlFor="staff-reg-full-name"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                >
                   Full Name *
                 </label>
                 <input
+                  id="staff-reg-full-name"
                   type="text"
                   required
                   value={newName}
@@ -215,10 +238,14 @@ export function StaffPatientsView() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  <label
+                    htmlFor="staff-reg-dob"
+                    className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                  >
                     Date of Birth *
                   </label>
                   <input
+                    id="staff-reg-dob"
                     type="date"
                     required
                     value={newDob}
@@ -227,10 +254,14 @@ export function StaffPatientsView() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  <label
+                    htmlFor="staff-reg-gender"
+                    className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                  >
                     Gender *
                   </label>
                   <select
+                    id="staff-reg-gender"
                     value={newGender}
                     onChange={(e) =>
                       setNewGender(e.target.value as "female" | "male" | "other")
@@ -245,10 +276,14 @@ export function StaffPatientsView() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                <label
+                  htmlFor="staff-reg-mobile"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                >
                   Mobile Number (Synthetic) *
                 </label>
                 <input
+                  id="staff-reg-mobile"
                   type="tel"
                   required
                   value={newMobile}
@@ -280,14 +315,26 @@ export function StaffPatientsView() {
 
       {/* Patient Profile Drawer */}
       {selectedPatient && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="patient-profile-drawer-title"
+        >
           <div className="w-full max-w-md bg-white h-full p-6 space-y-6 shadow-2xl overflow-y-auto animate-in slide-in-from-right duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-teal-800">Patient Record</span>
-                <h3 className="text-xl font-bold text-slate-900">{selectedPatient.full_name}</h3>
+                <h3 id="patient-profile-drawer-title" className="text-xl font-bold text-slate-900">
+                  {selectedPatient.full_name}
+                </h3>
               </div>
-              <button onClick={() => setSelectedPatient(null)} className="text-slate-400 hover:text-slate-600 text-xl font-bold">
+              <button
+                type="button"
+                onClick={() => setSelectedPatient(null)}
+                className="text-slate-400 hover:text-slate-600 text-xl font-bold"
+                aria-label="Close patient profile"
+              >
                 ✕
               </button>
             </div>

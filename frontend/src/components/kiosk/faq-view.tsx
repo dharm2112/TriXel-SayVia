@@ -57,8 +57,12 @@ export function FaqView({ language, onBack }: FaqViewProps) {
 
         {/* Search */}
         <div className="w-full sm:w-80 relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <label htmlFor="faq-search-input" className="sr-only">
+            Search hospital knowledge
+          </label>
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
           <input
+            id="faq-search-input"
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

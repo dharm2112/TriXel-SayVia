@@ -48,6 +48,7 @@ export function KioskInactivityModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="inactivity-dialog-title"
     >
       <div className="w-full max-w-md p-8 bg-white rounded-3xl shadow-2xl border border-teal-100 text-center animate-in zoom-in-95 duration-150">
         {/* Circular Progress Ring */}
@@ -79,7 +80,7 @@ export function KioskInactivityModal({
           </span>
         </div>
 
-        <h3 className="text-2xl font-black text-slate-900 mb-2">
+        <h3 id="inactivity-dialog-title" className="text-2xl font-black text-slate-900 mb-2">
           {t.kioskInactivityWarning} {remaining}s
         </h3>
         <p className="text-sm text-slate-500 mb-6 font-medium">

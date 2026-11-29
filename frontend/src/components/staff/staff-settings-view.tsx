@@ -23,17 +23,24 @@ export function StaffSettingsView() {
       </div>
 
       {savedNotice && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-sm font-bold animate-in fade-in">
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-sm font-bold animate-in fade-in"
+        >
           ✓ Configuration changes recorded and audited successfully.
         </div>
       )}
 
       <form onSubmit={handleSave} className="p-6 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-5">
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+          <label
+            htmlFor="staff-setting-hospital-name"
+            className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+          >
             Hospital Facility Display Name
           </label>
           <input
+            id="staff-setting-hospital-name"
             type="text"
             value={hospitalName}
             onChange={(e) => setHospitalName(e.target.value)}
@@ -43,10 +50,14 @@ export function StaffSettingsView() {
 
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+            <label
+              htmlFor="staff-setting-emergency-ext"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+            >
               Internal Emergency Extension
             </label>
             <input
+              id="staff-setting-emergency-ext"
               type="text"
               value={emergencyExt}
               onChange={(e) => setEmergencyExt(e.target.value)}
@@ -55,10 +66,14 @@ export function StaffSettingsView() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+            <label
+              htmlFor="staff-setting-opd-hours"
+              className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+            >
               General Outpatient Hours
             </label>
             <input
+              id="staff-setting-opd-hours"
               type="text"
               value={opdHours}
               onChange={(e) => setOpdHours(e.target.value)}
