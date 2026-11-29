@@ -14,6 +14,60 @@ export const AssistantReplySchema = z
 
 export type AssistantReply = z.infer<typeof AssistantReplySchema>;
 
+export const VoiceSessionCreateResponseSchema = z.object({
+  session_token: z.string().min(1),
+  language: VoiceLanguageSchema,
+  expires_at: z.string(),
+  idle_timeout_seconds: z.number(),
+  max_turns: z.number(),
+});
+
+export const SourceReferenceSchema = z.object({
+  source_type: z.string(),
+  source_id: z.string(),
+  title: z.string(),
+  version: z.string().nullable().optional(),
+});
+
+export type SourceReference = z.infer<typeof SourceReferenceSchema>;
+
+export const AssistantTurnResultSchema = z.object({
+  decision: z.object({
+    detected_language: VoiceLanguageSchema,
+    intent: z.string(),
+    action_class: z.enum(["none", "read_only", "transaction", "human_help", "unsupported"]),
+    response_text: z.string().min(1),
+    safety_flags: z.array(z.string()).default([]),
+    human_escalation_required: z.boolean(),
+  }),
+  source_references: z.array(SourceReferenceSchema).default([]),
+  execution_status: z.string(),
+});
+
+export type AssistantTurnResult = z.infer<typeof AssistantTurnResultSchema>;
+
+export function toAssistantReply(result: AssistantTurnResult): AssistantReply {
+  const { decision } = result;
+  let kind: AssistantReply["kind"] = "answer";
+  if (
+    decision.intent === "emergency" ||
+    decision.safety_flags.includes("emergency") ||
+    decision.action_class === "human_help"
+  ) {
+    kind = "human_help";
+  } else if (decision.action_class === "unsupported") {
+    kind = "unavailable";
+  } else if (decision.human_escalation_required) {
+    kind = "staff_assistance";
+  }
+  return {
+    kind,
+    text: decision.response_text,
+    language: decision.detected_language,
+    source: result.source_references[0]?.title ?? null,
+  };
+}
+
 export const VOICE_LANGUAGES: { value: VoiceLanguage; label: string }[] = [
   { value: "gu-IN", label: "ગુજરાતી" },
   { value: "hi-IN", label: "हिन्दी" },

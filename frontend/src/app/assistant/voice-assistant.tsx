@@ -3,9 +3,11 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
-  AssistantReplySchema,
+  AssistantTurnResultSchema,
   convertRecordingToWav,
+  toAssistantReply,
   VoiceLanguageSchema,
+  VoiceSessionCreateResponseSchema,
   VOICE_LANGUAGES,
   type AssistantReply,
   type VoiceLanguage,
@@ -58,8 +60,8 @@ const COPY: Record<
     send: "Send question",
     clear: "End this session and clear conversation",
     voiceNotice:
-      "Prototype notice: microphone audio and spoken response text are sent to Azure Speech. VoiceCare does not retain the audio. Do not speak patient names, contact details, or medical information.",
-    consent: "I understand and agree to send this recording to Azure Speech for transcription.",
+      "Prototype notice: microphone audio and spoken response text are sent to the configured speech service. VoiceCare does not retain the audio. Do not speak patient names, contact details, or medical information.",
+    consent: "I understand and agree to send this recording to the configured speech service for transcription.",
     emergencyTitle: "Need urgent human help?",
     emergencyText:
       "This prototype cannot contact hospital staff. Do not wait for the assistant. Call 112 or go to reception / the nearest staffed desk now.",
@@ -88,8 +90,8 @@ const COPY: Record<
     send: "सवाल भेजें",
     clear: "सत्र समाप्त करें और बातचीत मिटाएँ",
     voiceNotice:
-      "प्रोटोटाइप सूचना: माइक्रोफ़ोन की रिकॉर्डिंग और बोले जाने वाले जवाब का टेक्स्ट Azure Speech को भेजा जाता है। VoiceCare ऑडियो सहेजता नहीं है। मरीज का नाम, संपर्क या चिकित्सकीय जानकारी न बोलें।",
-    consent: "मैं समझता/समझती हूँ और रिकॉर्डिंग Azure Speech को भेजने के लिए सहमत हूँ।",
+      "प्रोटोटाइप सूचना: माइक्रोफ़ोन की रिकॉर्डिंग और बोले जाने वाले जवाब का टेक्स्ट कॉन्फ़िगर की गई स्पीच सेवा को भेजा जाता है। VoiceCare ऑडियो सहेजता नहीं है। मरीज का नाम, संपर्क या चिकित्सकीय जानकारी न बोलें।",
+    consent: "मैं समझता/समझती हूँ और रिकॉर्डिंग कॉन्फ़िगर की गई स्पीच सेवा को भेजने के लिए सहमत हूँ।",
     emergencyTitle: "तत्काल मानवीय सहायता चाहिए?",
     emergencyText:
       "यह प्रोटोटाइप अस्पताल कर्मचारियों से संपर्क नहीं कर सकता। सहायक की प्रतीक्षा न करें। अभी 112 पर कॉल करें या रिसेप्शन / निकटतम कर्मचारी वाले डेस्क पर जाएँ।",
@@ -118,8 +120,8 @@ const COPY: Record<
     send: "પ્રશ્ન મોકલો",
     clear: "સત્ર સમાપ્ત કરો અને વાતચીત સાફ કરો",
     voiceNotice:
-      "પ્રોટોટાઇપ સૂચના: માઇક્રોફોનનું રેકોર્ડિંગ અને બોલાયેલા જવાબનો લખાણ Azure Speech ને મોકલાય છે. VoiceCare ઑડિયો સાચવતું નથી. દર્દીનું નામ, સંપર્ક અથવા તબીબી માહિતી ન બોલો.",
-    consent: "હું સમજું છું અને રેકોર્ડિંગ Azure Speech ને મોકલવા સંમત છું.",
+      "પ્રોટોટાઇપ સૂચના: માઇક્રોફોનનું રેકોર્ડિંગ અને બોલાયેલા જવાબનો લખાણ કોન્ફિગર કરેલી સ્પીચ સેવાને મોકલાય છે. VoiceCare ઑડિયો સાચવતું નથી. દર્દીનું નામ, સંપર્ક અથવા તબીબી માહિતી ન બોલો.",
+    consent: "હું સમજું છું અને રેકોર્ડિંગ કોન્ફિગર કરેલી સ્પીચ સેવાને મોકલવા સંમત છું.",
     emergencyTitle: "તાત્કાલિક માનવીય મદદ જોઈએ છે?",
     emergencyText:
       "આ પ્રોટોટાઇપ હોસ્પિટલના કર્મચારીઓનો સંપર્ક કરી શકતું નથી. સહાયકની રાહ ન જુઓ. હમણાં 112 પર કૉલ કરો અથવા રિસેપ્શન / નજીકના સ્ટાફવાળા ડેસ્ક પર જાઓ.",
@@ -168,7 +170,7 @@ export function VoiceAssistant() {
   const [hasConsent, setHasConsent] = useState(false);
   const [hasAudio, setHasAudio] = useState(false);
   const [status, setStatus] = useState("");
-  const [sessionId] = useState(() => crypto.randomUUID());
+  const voiceSessionTokenRef = useRef<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -204,6 +206,25 @@ export function VoiceAssistant() {
       document.documentElement.lang = previousLanguage;
     };
   }, [language]);
+
+  async function ensureVoiceSession(): Promise<string | null> {
+    if (!API_BASE_URL || !hasConsent) return null;
+    if (voiceSessionTokenRef.current) return voiceSessionTokenRef.current;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/voice/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language, consent_acknowledged: true }),
+      });
+      if (!response.ok) return null;
+      const parsed = VoiceSessionCreateResponseSchema.safeParse(await response.json());
+      if (!parsed.success) return null;
+      voiceSessionTokenRef.current = parsed.data.session_token;
+      return parsed.data.session_token;
+    } catch {
+      return null;
+    }
+  }
 
   async function startRecording() {
     setStatus("");
@@ -300,15 +321,19 @@ export function VoiceAssistant() {
       }
       const wav = await convertRecordingToWav(recording);
       if (recordingGeneration !== recordingGenerationRef.current) return;
+      const sessionToken = await ensureVoiceSession();
+      const headers: Record<string, string> = { "Content-Type": "audio/wav" };
+      if (sessionToken) headers["X-Voice-Session"] = sessionToken;
       const response = await fetch(
         `${API_BASE_URL}/api/v1/voice/transcribe?language=${encodeURIComponent(language)}`,
         {
           method: "POST",
-          headers: { "Content-Type": "audio/wav" },
+          headers,
           body: wav,
           signal: abortController.signal,
         },
       );
+      if (response.status === 401) voiceSessionTokenRef.current = null;
       const body: unknown = await response.json();
       if (recordingGeneration !== recordingGenerationRef.current) return;
       if (!response.ok) {
@@ -366,29 +391,34 @@ export function VoiceAssistant() {
     setQuestion("");
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/voice/respond`, {
+      const sessionToken = await ensureVoiceSession();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (sessionToken) headers["X-Voice-Session"] = sessionToken;
+      const response = await fetch(`${API_BASE_URL}/api/v1/voice/turns`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: submittedQuestion, language, session_id: sessionId }),
+        headers,
+        body: JSON.stringify({ text: submittedQuestion, language }),
       });
+      if (response.status === 401) voiceSessionTokenRef.current = null;
       const body: unknown = await response.json();
       if (sessionGeneration !== sessionGenerationRef.current) return;
       if (!response.ok) {
         setStatus(errorMessage(body, "The assistant could not answer. Please try again."));
         return;
       }
-      const result = AssistantReplySchema.safeParse(body);
-      if (!result.success) {
+      const parsed = AssistantTurnResultSchema.safeParse(body);
+      if (!parsed.success) {
         setStatus("The assistant returned an invalid response. Please ask reception for help.");
         return;
       }
-      setReply(result.data);
+      const mappedReply = toAssistantReply(parsed.data);
+      setReply(mappedReply);
       setConversation((items) => [
         ...items,
-        { id: crypto.randomUUID(), speaker: "VoiceCare", text: result.data.text },
+        { id: crypto.randomUUID(), speaker: "VoiceCare", text: mappedReply.text },
       ]);
       if (!isMuted) {
-        void playResponse(result.data);
+        void playResponse(mappedReply);
       }
     } catch {
       if (sessionGeneration === sessionGenerationRef.current) {
@@ -497,9 +527,12 @@ export function VoiceAssistant() {
     setIsSynthesizing(false);
     setIsSpeaking(false);
     setStatus("");
-    if (API_BASE_URL) {
-      void fetch(`${API_BASE_URL}/api/v1/voice/session/${sessionId}`, {
+    const activeToken = voiceSessionTokenRef.current;
+    voiceSessionTokenRef.current = null;
+    if (API_BASE_URL && activeToken) {
+      void fetch(`${API_BASE_URL}/api/v1/voice/sessions/current`, {
         method: "DELETE",
+        headers: { "X-Voice-Session": activeToken },
         cache: "no-store",
       }).catch(() => undefined);
     }

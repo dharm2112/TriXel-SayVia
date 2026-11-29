@@ -2,7 +2,7 @@
 
 ## Status and prerequisites
 
-This plan translates [AI_INTELLIGENCE_ARCHITECTURE.md](./AI_INTELLIGENCE_ARCHITECTURE.md) into an ordered, backend-focused execution sequence for the next stage of VoiceCare. **No implementation has started.** Execution of each phase is gated on product-owner sign-off of the open decisions in [AI_INTELLIGENCE_ARCHITECTURE.md](./AI_INTELLIGENCE_ARCHITECTURE.md#unresolved-decisions-for-owner-review) and the constraints below:
+This plan translates [AI_INTELLIGENCE_ARCHITECTURE.md](./AI_INTELLIGENCE_ARCHITECTURE.md) into an ordered, backend-focused execution sequence for the next stage of VoiceCare. **Backend Phases 1, 2, 3, and 5 are implemented and covered by unit/mocked contract tests (`backend/tests/`), and Phase 6 readiness checklist/drills are started.** External owner gates (Phase 0), real-device Sarvam audio benchmarking, Phase 4 (`pgvector` embedding evaluation), PostgreSQL integration re-verification, and live pilot sign-off remain pending under the constraints below:
 
 - Preserve the existing Next.js, FastAPI, SQLAlchemy/Alembic, and PostgreSQL modular monolith.
 - Preserve existing working features (public directory, navigation, staff auth/patients/appointments, deterministic voice fallback).

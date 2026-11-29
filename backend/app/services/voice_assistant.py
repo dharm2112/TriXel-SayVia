@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import heapq
 import re
 from threading import Lock
@@ -73,8 +74,9 @@ MEDICAL_TERMS = (
 )
 
 _CONVERSATION_LOCK = Lock()
-_CONVERSATION_TURNS: dict[UUID, list[str]] = {}
+_CONVERSATION_TURNS: OrderedDict[UUID, list[str]] = OrderedDict()
 MAX_SESSION_TURNS = 10
+MAX_CONVERSATION_SESSIONS = 1000
 
 
 def clear_conversation(session_id: UUID) -> None:
@@ -86,7 +88,14 @@ def _remember_turn(session_id: UUID | None, text: str) -> None:
     if session_id is None:
         return
     with _CONVERSATION_LOCK:
-        turns = _CONVERSATION_TURNS.setdefault(session_id, [])
+        turns = _CONVERSATION_TURNS.get(session_id)
+        if turns is None:
+            if len(_CONVERSATION_TURNS) >= MAX_CONVERSATION_SESSIONS:
+                _CONVERSATION_TURNS.popitem(last=False)
+            turns = []
+            _CONVERSATION_TURNS[session_id] = turns
+        else:
+            _CONVERSATION_TURNS.move_to_end(session_id)
         turns.append(text.strip())
         if len(turns) > MAX_SESSION_TURNS:
             del turns[:-MAX_SESSION_TURNS]

@@ -8,6 +8,7 @@ from app.api.routes import (
     directory,
     health,
     hospital,
+    knowledge,
     navigation,
     patients,
     staff,
@@ -46,4 +47,5 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(staff.router, prefix="/api/v1")
 app.include_router(patients.router, prefix="/api/v1")
 app.include_router(appointments.router, prefix="/api/v1")
+app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(voice.router, prefix="/api/v1")

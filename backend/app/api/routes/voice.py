@@ -11,16 +11,29 @@ from app.schemas import (
     AssistantLanguage,
     AssistantTurnRequest,
     AssistantTurnResponse,
+    AssistantTurnResult,
     VoiceSessionCreateRequest,
     VoiceSessionCreateResponse,
     VoiceSynthesisRequest,
     VoiceTranscriptionResponse,
+    VoiceTurnRequest,
 )
+from app.services.llm import (
+    FallbackLLMProvider,
+    GeminiLLMAdapter,
+    GroqLLMAdapter,
+    LLMProvider,
+    LocalOllamaLLMAdapter,
+)
+from app.services.orchestrator import orchestrate_voice_turn
 from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
     AzureSpeechAdapter,
+    SarvamSpeechAdapter,
+    SpeechCreditsExhaustedError,
     SpeechProvider,
     SpeechProviderError,
+    SpeechRateLimitedError,
     SpeechServiceNotConfigured,
 )
 from app.services.voice_assistant import clear_conversation, is_emergency_text, respond_to_turn
@@ -32,6 +45,7 @@ from app.services.voice_sessions import (
     clear_voice_session,
     create_voice_session,
     get_active_voice_session,
+    record_voice_exchange,
     record_voice_turn,
 )
 
@@ -56,7 +70,30 @@ def _enforce_voice_rate_limit(request: Request, bucket: str) -> None:
 
 
 def get_speech_provider(settings: Settings = Depends(get_settings)) -> SpeechProvider:
+    if settings.speech_provider == "sarvam":
+        return SarvamSpeechAdapter(settings)
     return AzureSpeechAdapter(settings)
+
+
+def _build_single_llm_provider(name: str, settings: Settings) -> LLMProvider | None:
+    if name == "ollama":
+        return LocalOllamaLLMAdapter(settings)
+    if name == "groq":
+        return GroqLLMAdapter(settings)
+    if name == "gemini":
+        return GeminiLLMAdapter(settings)
+    return None
+
+
+def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
+    primary = _build_single_llm_provider(settings.llm_provider, settings)
+    if primary is None:
+        return None
+    if settings.llm_fallback_provider != settings.llm_provider:
+        fallback = _build_single_llm_provider(settings.llm_fallback_provider, settings)
+        if fallback is not None:
+            return FallbackLLMProvider([primary, fallback])
+    return primary
 
 
 @router.post("/sessions", response_model=VoiceSessionCreateResponse, status_code=201)
@@ -170,6 +207,16 @@ async def transcribe_audio(
             status_code=503,
             detail={"code": "VOICE_PROVIDER_NOT_CONFIGURED", "message": "Voice recognition is not configured."},
         ) from exc
+    except SpeechCreditsExhaustedError as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "VOICE_CREDITS_EXHAUSTED", "message": "Voice recognition credits are exhausted. Please use text input."},
+        ) from exc
+    except SpeechRateLimitedError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "VOICE_RATE_LIMITED", "message": "Voice recognition is temporarily busy. Please use text input or try again."},
+        ) from exc
     except SpeechProviderError as exc:
         raise HTTPException(
             status_code=503,
@@ -229,6 +276,62 @@ def respond(
         ) from exc
 
 
+@router.post("/turns", response_model=AssistantTurnResult)
+async def submit_voice_turn(
+    payload: VoiceTurnRequest,
+    http_request: Request,
+    response: Response,
+    x_voice_session: str | None = Header(default=None, alias="X-Voice-Session"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    llm: LLMProvider | None = Depends(get_llm_provider),
+) -> AssistantTurnResult:
+    response.headers["Cache-Control"] = "no-store"
+    if not is_emergency_text(payload.text):
+        _enforce_voice_rate_limit(http_request, "turns")
+    voice_session = None
+    history: list[dict[str, str]] = []
+    if x_voice_session is not None:
+        try:
+            voice_session = get_active_voice_session(
+                db,
+                token=x_voice_session,
+                hospital_id=settings.hospital_id,
+            )
+            history = list(voice_session.turns or [])
+        except VoiceSessionExpiredOrInvalid as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
+            ) from exc
+    try:
+        result = await orchestrate_voice_turn(
+            text=payload.text,
+            language=payload.language,
+            db=db,
+            settings=settings,
+            history=history,
+            llm_provider=llm,
+        )
+        if voice_session is not None:
+            record_voice_exchange(
+                db,
+                session=voice_session,
+                user_text=payload.text,
+                assistant_text=result.decision.response_text,
+                locale=payload.language,
+            )
+        return result
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "HOSPITAL_INFORMATION_UNAVAILABLE",
+                "message": "Verified hospital information is temporarily unavailable.",
+            },
+        ) from exc
+
+
 @router.delete("/session/{session_id}", status_code=204)
 def end_conversation_session(session_id: UUID) -> Response:
     clear_conversation(session_id)
@@ -252,6 +355,16 @@ async def synthesize_speech(
             status_code=503,
             detail={"code": "VOICE_PROVIDER_NOT_CONFIGURED", "message": "Spoken responses are not configured."},
         ) from exc
+    except SpeechCreditsExhaustedError as exc:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "VOICE_CREDITS_EXHAUSTED", "message": "Spoken response credits are exhausted."},
+        ) from exc
+    except SpeechRateLimitedError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "VOICE_RATE_LIMITED", "message": "Spoken responses are temporarily busy. Please read the text response."},
+        ) from exc
     except SpeechProviderError as exc:
         raise HTTPException(
             status_code=503,
@@ -259,7 +372,7 @@ async def synthesize_speech(
         ) from exc
     return Response(
         content=audio,
-        media_type="audio/mpeg",
+        media_type=getattr(speech, "synthesis_media_type", "audio/mpeg"),
         headers={"Cache-Control": "no-store"},
     )
 

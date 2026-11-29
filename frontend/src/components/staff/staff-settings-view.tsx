@@ -70,7 +70,7 @@ export function StaffSettingsView() {
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
           <span className="text-xs font-bold text-slate-700">AI Speech & Language Adapters</span>
           <p className="text-xs text-slate-500">
-            Current Multilingual Model: Azure Speech Provider Adapter (<code className="font-mono">gu-IN</code>, <code className="font-mono">hi-IN</code>, <code className="font-mono">en-IN</code>).
+            Configured Multilingual Adapters: Replaceable backend speech provider (Sarvam AI / Azure Speech) for <code className="font-mono">gu-IN</code>, <code className="font-mono">hi-IN</code>, <code className="font-mono">en-IN</code>.
           </p>
         </div>
 

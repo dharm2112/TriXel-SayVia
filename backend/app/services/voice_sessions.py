@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import delete, or_, select
@@ -108,17 +109,42 @@ def record_voice_turn(
     session: VoiceConversationSession,
     text: str,
     locale: AssistantLanguage,
+    role: Literal["user", "assistant"] = "user",
     now: datetime | None = None,
 ) -> None:
     current_time = now or datetime.now(timezone.utc)
     turns = list(session.turns or [])
     turns.append(
         {
-            "role": "user",
+            "role": role,
             "text": text.strip()[:MAX_TURN_TEXT_CHARS],
             "locale": locale.value,
         }
     )
+    if len(turns) > MAX_SESSION_TURNS:
+        turns = turns[-MAX_SESSION_TURNS:]
+    session.turns = turns
+    session.locale = locale.value
+    session.last_used_at = current_time
+    db.add(session)
+    db.commit()
+
+
+def record_voice_exchange(
+    db: Session,
+    *,
+    session: VoiceConversationSession,
+    user_text: str,
+    assistant_text: str,
+    locale: AssistantLanguage,
+    now: datetime | None = None,
+) -> None:
+    current_time = now or datetime.now(timezone.utc)
+    turns = list(session.turns or [])
+    for role, raw_text in (("user", user_text), ("assistant", assistant_text)):
+        cleaned = raw_text.strip()[:MAX_TURN_TEXT_CHARS]
+        if cleaned:
+            turns.append({"role": role, "text": cleaned, "locale": locale.value})
     if len(turns) > MAX_SESSION_TURNS:
         turns = turns[-MAX_SESSION_TURNS:]
     session.turns = turns

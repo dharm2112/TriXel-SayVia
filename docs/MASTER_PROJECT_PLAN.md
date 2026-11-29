@@ -20,9 +20,9 @@ The implemented application demonstrates:
 
 The existing prototype includes push-to-talk recording, a 15-second recording limit, transcript editing, text fallback, manual locale selection, Azure STT/TTS adapters, playback controls, and mocked adapter/API tests. Real microphone capture, external provider calls, audio playback on a real speaker, and Gujarati/Hindi/Indian English recognition and synthesis quality have not been verified.
 
-The immediate target is Sarvam AI for STT and TTS, behind replaceable backend-only provider adapters. Sarvam is not yet implemented. Verify account setup, available credits, request limits, locale/voice support, timeouts, data processing, and current terms; do not assume unlimited free access. Text input remains available when voice fails.
+The immediate target is Sarvam AI for STT and TTS (`SPEECH_PROVIDER=sarvam`), behind replaceable backend-only provider adapters. `SarvamSpeechAdapter` is implemented and unit-tested with HTTP mocks, while live account setup, zero-day retention verification, available credits, request limits, and real-device audio benchmarks remain pending. Text input remains available when voice fails.
 
-The current assistant uses deterministic allow-listed read intents. It does not use an LLM, perform RAG, or write directly to hospital tables.
+The current assistant enforces deterministic safety pre-gates and allow-listed read intents, backed by approved-knowledge FTS retrieval and optional `LocalOllamaLLMAdapter` (`AssistantDecision` structured output). It does not write directly to hospital tables.
 
 Connected read-only capabilities:
 
