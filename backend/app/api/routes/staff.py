@@ -7,9 +7,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import StaffContext, require_permission
+from app.auth.passwords import hash_password, validate_password_strength
 from app.auth.permissions import ROLE_PERMISSIONS, StaffRole
-from app.auth.sessions import DEVELOPMENT_ISSUER
-from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import (
     Appointment,
@@ -96,30 +95,34 @@ def create_membership(
     body: StaffMembershipCreate,
     context: StaffContext = Depends(require_permission("staff:manage")),
     db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
 ) -> StaffMembershipResponse:
-    expected_issuer = (
-        settings.oidc_issuer if settings.auth_mode == "oidc" else DEVELOPMENT_ISSUER
-    )
-    if body.oidc_issuer != expected_issuer:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "INVALID_IDENTITY_ISSUER", "message": "Identity issuer is not configured."},
-        )
-
+    normalized_email = str(body.email).strip().lower()
     user = db.scalar(
-        select(StaffUser).where(
-            StaffUser.oidc_issuer == body.oidc_issuer,
-            StaffUser.oidc_subject == body.oidc_subject,
-        ).with_for_update()
+        select(StaffUser)
+        .where(func.lower(StaffUser.email) == normalized_email)
+        .with_for_update()
     )
     user_created = user is None
     if user is None:
+        if body.password is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "PASSWORD_REQUIRED",
+                    "message": "A password is required when creating a new staff account.",
+                },
+            )
+        try:
+            validate_password_strength(body.password)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "WEAK_PASSWORD", "message": str(exc)},
+            ) from exc
         user = StaffUser(
-            oidc_issuer=body.oidc_issuer,
-            oidc_subject=body.oidc_subject,
-            email=str(body.email),
+            email=normalized_email,
             display_name=body.display_name.strip(),
+            password_hash=hash_password(body.password),
         )
         db.add(user)
         db.flush()

@@ -9,7 +9,6 @@ from uuid import uuid4
 import httpx
 from sqlalchemy.orm import Session
 
-from app.auth.sessions import DEVELOPMENT_ISSUER
 from app.config import get_settings
 from app.models import Hospital, StaffUser
 from app.schemas import AssistantLanguage, ExecutionStatus
@@ -59,8 +58,6 @@ def test_dynamic_rag_integrates_approved_website_facts_and_distinguishes_user_co
     seeded_hospital: Hospital,
 ) -> None:
     actor = StaffUser(
-        oidc_issuer=DEVELOPMENT_ISSUER,
-        oidc_subject=f"admin-{uuid4()}",
         email=f"admin-{uuid4()}@example.invalid",
         display_name="Test Admin",
     )

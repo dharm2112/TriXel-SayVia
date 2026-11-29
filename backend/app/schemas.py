@@ -133,6 +133,20 @@ class MembershipSummary(BaseModel):
     is_active: bool
 
 
+class AuthLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AuthPasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class StaffIdentityResponse(BaseModel):
     user_id: UUID
     display_name: str
@@ -152,13 +166,12 @@ class StaffDashboardResponse(BaseModel):
 class StaffMembershipCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    oidc_issuer: str = Field(min_length=1, max_length=512)
-    oidc_subject: str = Field(min_length=1, max_length=255)
     email: EmailStr
     display_name: str = Field(min_length=1, max_length=160)
     role: StaffRole
+    password: str | None = Field(default=None, min_length=12, max_length=128)
 
-    @field_validator("oidc_issuer", "oidc_subject", "display_name")
+    @field_validator("display_name")
     @classmethod
     def reject_blank_identity_fields(cls, value: str) -> str:
         normalized = value.strip()

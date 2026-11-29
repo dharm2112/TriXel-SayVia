@@ -12,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,12 +23,14 @@ class StaffUser(Base):
     __tablename__ = "staff_users"
     __table_args__ = (
         UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_staff_users_identity"),
+        Index("uq_staff_users_email_lower", text("lower(email)"), unique=True),
     )
 
     user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    oidc_issuer: Mapped[str] = mapped_column(String(512), nullable=False)
-    oidc_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    oidc_issuer: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     display_name: Mapped[str] = mapped_column(String(160), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -7,10 +7,11 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.sessions import CSRF_COOKIE_NAME, DEVELOPMENT_ISSUER, SESSION_COOKIE_NAME
-from app.config import Settings, get_settings
-from app.main import app
 import app.api.routes.auth as auth_routes
+from app.auth.bootstrap import BootstrapAlreadyCompletedError, bootstrap_initial_admin
+from app.auth.passwords import hash_password, verify_password
+from app.auth.sessions import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
+from app.config import Settings
 from app.models import (
     AuditEvent,
     Hospital,
@@ -18,6 +19,11 @@ from app.models import (
     StaffSession,
     StaffUser,
 )
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_limiter() -> None:
+    auth_routes.reset_login_rate_limiter_for_tests(max_requests=5, window_seconds=300)
 
 
 def _session_cookies(response) -> dict[str, str]:
@@ -51,31 +57,221 @@ def _hospital_headers(hospital_id: UUID, csrf_token: str | None = None) -> dict[
     return headers
 
 
-def test_development_login_me_and_logout_are_audited(
+def _seed_admin(
+    db_session: Session,
+    hospital: Hospital,
+    *,
+    email: str = "admin@example.com",
+    password: str = "StrongAdminPass123!",
+) -> StaffUser:
+    user = bootstrap_initial_admin(
+        db_session,
+        hospital_id=hospital.hospital_id,
+        email=email,
+        display_name="Fictional Hospital Admin",
+        password=password,
+    )
+    db_session.commit()
+    return user
+
+
+def test_argon2id_password_hashing_and_verification() -> None:
+    raw = "ClinicSecurePass2026!"
+    hashed = hash_password(raw)
+
+    assert hashed.startswith("$argon2id$")
+    assert raw not in hashed
+    assert verify_password(hashed, raw) is True
+    assert verify_password(hashed, "WrongPassword2026!") is False
+    assert verify_password(None, raw) is False
+
+
+def test_login_me_and_logout_are_audited(
     client,
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    login = client.post("/api/v1/auth/dev-login")
+    _seed_admin(db_session, seeded_hospital)
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "ADMIN@EXAMPLE.COM", "password": "StrongAdminPass123!"},
+    )
 
     assert login.status_code == 200
     assert login.json()["memberships"][0]["role"] == "hospital_admin"
+    assert "password_hash" not in login.json()
     cookies = _session_cookies(login)
+
     identity = client.get("/api/v1/auth/me", cookies=cookies)
     assert identity.status_code == 200
-    assert identity.json()["display_name"] == "VoiceCare Local Developer"
+    assert identity.json()["display_name"] == "Fictional Hospital Admin"
+
+    logout_without_csrf = client.post("/api/v1/auth/logout", cookies=cookies)
+    assert logout_without_csrf.status_code == 403
 
     logout = client.post(
         "/api/v1/auth/logout",
         headers={"X-CSRF-Token": cookies[CSRF_COOKIE_NAME]},
         cookies=cookies,
     )
-
-    assert logout.status_code == 204
+    assert logout.status_code == 200
     assert client.get("/api/v1/auth/me", cookies=cookies).status_code == 401
-    actions = db_session.scalars(select(AuditEvent.action).order_by(AuditEvent.action)).all()
-    assert "login.succeeded" in actions
-    assert "logout" in actions
+
+    actions = db_session.scalars(select(AuditEvent.action)).all()
+    assert "auth.login.succeeded" in actions
+    assert "auth.logout" in actions
+
+
+def test_invalid_credentials_disabled_account_and_missing_membership_return_generic_401(
+    client,
+    db_session: Session,
+    seeded_hospital: Hospital,
+) -> None:
+    admin = _seed_admin(db_session, seeded_hospital, email="active@example.com")
+
+    disabled_user = StaffUser(
+        email="disabled@example.com",
+        password_hash=hash_password("DisabledPass123!"),
+        display_name="Disabled Staff",
+        is_active=False,
+    )
+    no_membership_user = StaffUser(
+        email="nomember@example.com",
+        password_hash=hash_password("NoMemberPass123!"),
+        display_name="No Membership Staff",
+        is_active=True,
+    )
+    db_session.add_all([disabled_user, no_membership_user])
+    db_session.commit()
+
+    unknown_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@example.com", "password": "AnyPassword123!"},
+    )
+    wrong_pw_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": admin.email, "password": "WrongPassword123!"},
+    )
+    disabled_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "disabled@example.com", "password": "DisabledPass123!"},
+    )
+    no_membership_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "nomember@example.com", "password": "NoMemberPass123!"},
+    )
+
+    for resp in (unknown_resp, wrong_pw_resp, disabled_resp, no_membership_resp):
+        assert resp.status_code == 401
+        assert resp.json()["detail"] == {
+            "code": "INVALID_CREDENTIALS",
+            "message": "Invalid email or password.",
+        }
+
+
+def test_login_rate_limiting_blocks_excessive_attempts(
+    client,
+    db_session: Session,
+    seeded_hospital: Hospital,
+) -> None:
+    _seed_admin(db_session, seeded_hospital, email="ratelimit@example.com")
+    auth_routes.reset_login_rate_limiter_for_tests(max_requests=3, window_seconds=300)
+
+    for _ in range(3):
+        resp = client.post(
+            "/api/v1/auth/login",
+            json={"email": "ratelimit@example.com", "password": "WrongPassword123!"},
+        )
+        assert resp.status_code == 401
+
+    throttled = client.post(
+        "/api/v1/auth/login",
+        json={"email": "ratelimit@example.com", "password": "StrongAdminPass123!"},
+    )
+    assert throttled.status_code == 429
+    assert throttled.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
+
+
+def test_password_change_requires_csrf_and_revokes_other_active_sessions(
+    client,
+    db_session: Session,
+    seeded_hospital: Hospital,
+) -> None:
+    user = _seed_admin(db_session, seeded_hospital, email="rotate@example.com")
+    other_cookies = _staff_cookies(db_session, user)
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "rotate@example.com", "password": "StrongAdminPass123!"},
+    )
+    assert login.status_code == 200
+    current_cookies = _session_cookies(login)
+
+    no_csrf = client.post(
+        "/api/v1/auth/password/change",
+        json={
+            "current_password": "StrongAdminPass123!",
+            "new_password": "RotatedAdminPass456!",
+        },
+        cookies=current_cookies,
+    )
+    assert no_csrf.status_code == 403
+
+    changed = client.post(
+        "/api/v1/auth/password/change",
+        json={
+            "current_password": "StrongAdminPass123!",
+            "new_password": "RotatedAdminPass456!",
+        },
+        headers={"X-CSRF-Token": current_cookies[CSRF_COOKIE_NAME]},
+        cookies=current_cookies,
+    )
+    assert changed.status_code == 200
+
+    # Current session remains valid; other active session is revoked.
+    assert client.get("/api/v1/auth/me", cookies=current_cookies).status_code == 200
+    assert client.get("/api/v1/auth/me", cookies=other_cookies).status_code == 401
+
+    # Old password no longer works; new password works.
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "rotate@example.com", "password": "StrongAdminPass123!"},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "rotate@example.com", "password": "RotatedAdminPass456!"},
+        ).status_code
+        == 200
+    )
+
+
+def test_bootstrap_initial_admin_is_one_time_and_cannot_be_repeated(
+    db_session: Session,
+    seeded_hospital: Hospital,
+) -> None:
+    first = bootstrap_initial_admin(
+        db_session,
+        hospital_id=seeded_hospital.hospital_id,
+        email="first-admin@example.com",
+        display_name="First Admin",
+        password="BootstrapPass123!",
+    )
+    db_session.commit()
+    assert first.password_hash is not None
+
+    with pytest.raises(BootstrapAlreadyCompletedError):
+        bootstrap_initial_admin(
+            db_session,
+            hospital_id=seeded_hospital.hospital_id,
+            email="second-admin@example.com",
+            display_name="Second Admin",
+            password="BootstrapPass456!",
+        )
 
 
 def test_inactive_staff_account_cannot_use_an_existing_session(
@@ -83,17 +279,17 @@ def test_inactive_staff_account_cannot_use_an_existing_session(
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    login = client.post("/api/v1/auth/dev-login")
-    cookies = _session_cookies(login)
-    user = db_session.scalar(
-        select(StaffUser).where(StaffUser.oidc_issuer == DEVELOPMENT_ISSUER)
+    user = _seed_admin(db_session, seeded_hospital)
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "StrongAdminPass123!"},
     )
-    assert user is not None
+    cookies = _session_cookies(login)
+
     user.is_active = False
     db_session.commit()
 
     response = client.get("/api/v1/auth/me", cookies=cookies)
-
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "INVALID_SESSION"
 
@@ -103,7 +299,11 @@ def test_cross_hospital_and_disabled_membership_requests_are_denied_and_audited(
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    login = client.post("/api/v1/auth/dev-login")
+    _seed_admin(db_session, seeded_hospital)
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "StrongAdminPass123!"},
+    )
     cookies = _session_cookies(login)
     other_hospital_id = UUID("77777777-7777-4777-8777-777777777777")
     other_hospital = Hospital(
@@ -150,9 +350,8 @@ def test_receptionist_cannot_read_or_change_staff_memberships(
     seeded_hospital: Hospital,
 ) -> None:
     user = StaffUser(
-        oidc_issuer=DEVELOPMENT_ISSUER,
-        oidc_subject="receptionist-test",
         email="receptionist@example.invalid",
+        password_hash=hash_password("ReceptionistPass123!"),
         display_name="Fictional Receptionist",
     )
     db_session.add(user)
@@ -194,7 +393,11 @@ def test_admin_can_provision_membership_change_role_and_audit(
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    login = client.post("/api/v1/auth/dev-login")
+    _seed_admin(db_session, seeded_hospital)
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "StrongAdminPass123!"},
+    )
     cookies = _session_cookies(login)
     headers = _hospital_headers(
         seeded_hospital.hospital_id,
@@ -202,11 +405,10 @@ def test_admin_can_provision_membership_change_role_and_audit(
     )
 
     body = {
-        "oidc_issuer": DEVELOPMENT_ISSUER,
-        "oidc_subject": "new-staff-identity",
         "email": "newstaff@example.com",
         "display_name": "Fictional Laboratory Staff",
         "role": "laboratory_staff",
+        "password": "LabStaffPass123!",
     }
     without_csrf = client.post(
         "/api/v1/staff/memberships",
@@ -251,7 +453,11 @@ def test_administrator_cannot_deactivate_own_membership(
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    login = client.post("/api/v1/auth/dev-login")
+    _seed_admin(db_session, seeded_hospital)
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "StrongAdminPass123!"},
+    )
     cookies = _session_cookies(login)
     membership = db_session.scalar(
         select(HospitalMembership).where(
@@ -276,7 +482,11 @@ def test_admin_can_disable_and_reenable_a_single_hospital_staff_account(
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    admin_login = client.post("/api/v1/auth/dev-login")
+    _seed_admin(db_session, seeded_hospital)
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "StrongAdminPass123!"},
+    )
     admin_cookies = _session_cookies(admin_login)
     admin_headers = _hospital_headers(
         seeded_hospital.hospital_id,
@@ -285,11 +495,10 @@ def test_admin_can_disable_and_reenable_a_single_hospital_staff_account(
     created = client.post(
         "/api/v1/staff/memberships",
         json={
-            "oidc_issuer": DEVELOPMENT_ISSUER,
-            "oidc_subject": "single-hospital-staff",
             "email": "staff@example.com",
             "display_name": "Fictional Staff Member",
             "role": "receptionist",
+            "password": "ReceptionPass123!",
         },
         headers=admin_headers,
         cookies=admin_cookies,
@@ -331,7 +540,11 @@ def test_hospital_admin_cannot_change_shared_account_across_hospitals(
     db_session: Session,
     seeded_hospital: Hospital,
 ) -> None:
-    admin_login = client.post("/api/v1/auth/dev-login")
+    _seed_admin(db_session, seeded_hospital)
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.com", "password": "StrongAdminPass123!"},
+    )
     admin_cookies = _session_cookies(admin_login)
     headers = _hospital_headers(
         seeded_hospital.hospital_id,
@@ -340,11 +553,10 @@ def test_hospital_admin_cannot_change_shared_account_across_hospitals(
     created = client.post(
         "/api/v1/staff/memberships",
         json={
-            "oidc_issuer": DEVELOPMENT_ISSUER,
-            "oidc_subject": "multi-hospital-staff",
             "email": "multisite@example.com",
             "display_name": "Fictional Multi-hospital Staff",
             "role": "doctor",
+            "password": "DoctorMultiPass123!",
         },
         headers=headers,
         cookies=admin_cookies,
@@ -383,113 +595,17 @@ def test_hospital_admin_cannot_change_shared_account_across_hospitals(
     assert user is not None and user.is_active
 
 
-def test_development_auth_is_rejected_outside_development() -> None:
+def test_production_settings_require_https_and_long_session_secret() -> None:
     with pytest.raises(ValidationError):
         Settings(
             database_url="sqlite+pysqlite:///:memory:",
             app_environment="production",
-            auth_mode="development",
+            session_secret="short",
+        )
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="sqlite+pysqlite:///:memory:",
+            app_environment="production",
             session_secret="sufficiently-long-session-secret-value",
+            frontend_origin="http://insecure.example.com",
         )
-
-
-def test_oidc_login_failure_is_audited(
-    client,
-    db_session: Session,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class RejectedOIDC:
-        async def authorize_access_token(self, request):
-            raise auth_routes.OAuthError("access_denied")
-
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        app_environment="development",
-        auth_mode="oidc",
-        oidc_issuer="https://issuer.example.com",
-        oidc_discovery_url="https://issuer.example.com/.well-known/openid-configuration",
-        oidc_client_id="test-client",
-        oidc_client_secret="test-secret",
-        oidc_redirect_uri="http://localhost:8000/api/v1/auth/oidc/callback",
-        session_secret="oidc-test-session-secret-not-for-production",
-        session_cookie_secure=False,
-    )
-    monkeypatch.setattr(auth_routes, "_oidc_client", lambda _settings: RejectedOIDC())
-    app.dependency_overrides[get_settings] = lambda: settings
-    try:
-        response = client.get("/api/v1/auth/oidc/callback?error=access_denied")
-    finally:
-        app.dependency_overrides.pop(get_settings, None)
-
-    assert response.status_code == 401
-    event = db_session.scalar(
-        select(AuditEvent).where(
-            AuditEvent.action == "login.failed",
-            AuditEvent.reason_code == "OIDC_PROVIDER_REJECTED",
-        )
-    )
-    assert event is not None
-
-
-def test_oidc_callback_uses_preprovisioned_issuer_and_subject(
-    client,
-    db_session: Session,
-    seeded_hospital: Hospital,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    issuer = "https://issuer.example.com"
-    subject = "preprovisioned-subject"
-    user = StaffUser(
-        oidc_issuer=issuer,
-        oidc_subject=subject,
-        email="doctor@example.com",
-        display_name="Fictional OIDC Doctor",
-    )
-    db_session.add(user)
-    db_session.flush()
-    db_session.add(
-        HospitalMembership(
-            hospital_id=seeded_hospital.hospital_id,
-            user_id=user.user_id,
-            role="doctor",
-        )
-    )
-    db_session.commit()
-
-    class SuccessfulOIDC:
-        async def authorize_access_token(self, request):
-            return {"userinfo": {"sub": subject}}
-
-    settings = Settings(
-        database_url="sqlite+pysqlite:///:memory:",
-        app_environment="development",
-        auth_mode="oidc",
-        oidc_issuer=issuer,
-        oidc_discovery_url=f"{issuer}/.well-known/openid-configuration",
-        oidc_client_id="test-client",
-        oidc_client_secret="test-secret",
-        oidc_redirect_uri="http://localhost:8000/api/v1/auth/oidc/callback",
-        session_secret="oidc-test-session-secret-not-for-production",
-        session_cookie_secure=False,
-    )
-    monkeypatch.setattr(auth_routes, "_oidc_client", lambda _settings: SuccessfulOIDC())
-    app.dependency_overrides[get_settings] = lambda: settings
-    try:
-        response = client.get("/api/v1/auth/oidc/callback?code=mock-code&state=mock-state")
-    finally:
-        app.dependency_overrides.pop(get_settings, None)
-
-    assert response.status_code == 303
-    assert response.headers["location"] == settings.staff_frontend_url
-    identity_response = client.get(
-        "/api/v1/auth/me",
-        cookies=_session_cookies(response),
-    )
-    assert identity_response.status_code == 200
-    assert identity_response.json()["user_id"] == str(user.user_id)
-    assert db_session.scalar(
-        select(AuditEvent).where(
-            AuditEvent.action == "login.succeeded",
-            AuditEvent.actor_user_id == user.user_id,
-        )
-    )

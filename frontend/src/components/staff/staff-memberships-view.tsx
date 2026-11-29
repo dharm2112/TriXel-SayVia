@@ -110,7 +110,7 @@ export function StaffMembershipsView() {
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Staff & Hospital Membership</h1>
           <p className="text-sm text-slate-500">
-            Tenant-scoped OIDC memberships. Actions create safe, immutable audit events.
+            Tenant-scoped staff memberships. Actions create safe, immutable audit events.
           </p>
         </div>
       </div>
@@ -148,7 +148,7 @@ export function StaffMembershipsView() {
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <th className="py-3.5 px-6">Name</th>
-                <th className="py-3.5 px-6">OIDC Email</th>
+                <th className="py-3.5 px-6">Staff Email</th>
                 <th className="py-3.5 px-6">Assigned Hospital Role</th>
                 <th className="py-3.5 px-6">Account Status</th>
                 <th className="py-3.5 px-6 text-right">Access Control</th>

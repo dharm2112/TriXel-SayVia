@@ -248,7 +248,7 @@ describe("FE-06.5: Staff portal form label associations & icon button names", ()
       request: vi.fn(),
       hasPermission: vi.fn().mockReturnValue(true),
       setError: vi.fn(),
-      loginDev: vi.fn(),
+      loginWithPassword: vi.fn(),
       logoutUser: vi.fn(),
       refresh: vi.fn(),
     };

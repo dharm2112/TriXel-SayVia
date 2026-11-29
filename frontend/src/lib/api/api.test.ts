@@ -3,7 +3,7 @@ import { apiFetch, ApiError, getApiBaseUrl, readCsrfToken } from "./client";
 import { getHospitalInfo } from "./hospital.service";
 import { registerPatient, searchPatients } from "./patient.service";
 import { bookAppointment } from "./appointment.service";
-import { devLogin } from "./auth.service";
+import { login } from "./auth.service";
 
 describe("VoiceCare API Client & Services Layer", () => {
   beforeEach(() => {
@@ -190,7 +190,7 @@ describe("VoiceCare API Client & Services Layer", () => {
     expect(patients[0].masked_mobile_number).toBe("••••1234");
   });
 
-  it("invokes devLogin without CSRF header (initial login)", async () => {
+  it("invokes login without CSRF header (initial login)", async () => {
     const mockIdentity = {
       user_id: "u-dev",
       display_name: "VoiceCare Local Developer",
@@ -213,8 +213,12 @@ describe("VoiceCare API Client & Services Layer", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const identity = await devLogin();
+    const identity = await login("admin@example.com", "StrongAdminPass123!");
     expect(identity.display_name).toBe("VoiceCare Local Developer");
     expect(identity.memberships[0].role).toBe("hospital_admin");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/auth/login"),
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 });

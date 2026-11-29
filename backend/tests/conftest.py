@@ -14,13 +14,13 @@ from sqlalchemy.pool import StaticPool
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["HOSPITAL_ID"] = "11111111-1111-4111-8111-111111111111"
 os.environ["APP_ENV"] = "development"
-os.environ["AUTH_MODE"] = "development"
 os.environ["SESSION_SECRET"] = "voicecare-test-session-secret-not-for-production"
 os.environ["SESSION_COOKIE_SECURE"] = "false"
 os.environ["SPEECH_PROVIDER"] = "azure"
 os.environ["LLM_PROVIDER"] = "deterministic"
 
-from app.auth.sessions import CSRF_COOKIE_NAME, DEVELOPMENT_ISSUER, SESSION_COOKIE_NAME
+from app.auth.passwords import hash_password
+from app.auth.sessions import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
 from app.db import get_db
 from app.main import app
 from app.models import Base, Hospital, HospitalMembership, StaffSession, StaffUser
@@ -174,9 +174,8 @@ def create_staff_context(
 ) -> Callable[[str], tuple[dict[str, str], dict[str, str]]]:
     def create(role: str) -> tuple[dict[str, str], dict[str, str]]:
         user = StaffUser(
-            oidc_issuer=DEVELOPMENT_ISSUER,
-            oidc_subject=f"{role}-{uuid4()}",
-            email=f"{uuid4()}@example.invalid",
+            email=f"{role}-{uuid4()}@example.invalid",
+            password_hash=hash_password("TestStaffPass123!"),
             display_name=f"Fictional {role.replace('_', ' ').title()}",
         )
         db_session.add(user)

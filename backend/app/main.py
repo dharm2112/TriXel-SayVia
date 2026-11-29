@@ -1,6 +1,5 @@
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
-from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.routes import (
     appointments,
@@ -31,14 +30,6 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-CSRF-Token", "X-Hospital-ID", "X-Voice-Session"],
-)
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=settings.session_secret,
-    session_cookie="voicecare_oidc_state",
-    max_age=600,
-    same_site="lax",
-    https_only=settings.session_cookie_secure,
 )
 
 app.include_router(health.router, prefix="/api/v1")

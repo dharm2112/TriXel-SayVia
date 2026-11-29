@@ -9,7 +9,6 @@ import httpx
 import pytest
 from sqlalchemy.orm import Session
 
-from app.auth.sessions import DEVELOPMENT_ISSUER
 from app.models import Hospital, StaffUser
 from app.schemas import AssistantLanguage
 from app.services.knowledge import approve_document, retrieve_approved_chunks
@@ -57,8 +56,6 @@ def _mock_client(
 
 def _create_actor(db_session: Session) -> StaffUser:
     user = StaffUser(
-        oidc_issuer=DEVELOPMENT_ISSUER,
-        oidc_subject=f"admin-{uuid4()}",
         email=f"admin-{uuid4()}@example.invalid",
         display_name="Test Admin",
     )

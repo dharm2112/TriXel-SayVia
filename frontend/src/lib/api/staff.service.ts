@@ -25,11 +25,10 @@ export interface StaffMembershipData {
 }
 
 export interface StaffMembershipCreateData {
-  oidc_issuer: string;
-  oidc_subject: string;
   email: string;
   display_name: string;
   role: string;
+  password?: string;
 }
 
 export async function getStaffDashboard(hospitalId: string): Promise<StaffDashboardData> {

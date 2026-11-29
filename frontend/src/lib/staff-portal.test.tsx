@@ -52,7 +52,7 @@ function makeWorkspace(permissions: string[]): StaffWorkspaceContextValue {
     request: vi.fn(),
     hasPermission: (perm: string) => permissions.includes(perm),
     setError: vi.fn(),
-    loginDev: vi.fn(),
+    loginWithPassword: vi.fn(),
     logoutUser: vi.fn(),
     refresh: vi.fn(),
   };

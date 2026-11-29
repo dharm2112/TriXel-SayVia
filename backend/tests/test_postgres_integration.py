@@ -62,7 +62,6 @@ def postgres_client(monkeypatch: pytest.MonkeyPatch, client) -> Iterator[tuple[o
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("DATABASE_URL_UNPOOLED", database_url)
     monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("AUTH_MODE", "development")
     monkeypatch.setenv("SESSION_SECRET", "postgres-integration-test-session-secret")
     monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
     from app.config import get_settings
@@ -97,7 +96,22 @@ def test_postgres_migrations_seed_directory_and_staff_access(postgres_client) ->
 
     hospital_response = client.get("/api/v1/hospital-info")
     departments_response = client.get("/api/v1/departments")
-    login_response = client.post("/api/v1/auth/dev-login")
+    with session_factory() as session:
+        from app.auth.bootstrap import bootstrap_initial_admin
+
+        bootstrap_initial_admin(
+            session,
+            hospital_id=UUID("11111111-1111-4111-8111-111111111111"),
+            email="pg-admin@example.com",
+            display_name="Postgres Admin",
+            password="PgAdminPassword123!",
+        )
+        session.commit()
+
+    login_response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "pg-admin@example.com", "password": "PgAdminPassword123!"},
+    )
     cookies = {
         SESSION_COOKIE_NAME: login_response.cookies[SESSION_COOKIE_NAME],
         CSRF_COOKIE_NAME: login_response.cookies[CSRF_COOKIE_NAME],
@@ -117,7 +131,7 @@ def test_postgres_migrations_seed_directory_and_staff_access(postgres_client) ->
 
     with session_factory() as session:
         actions = session.scalars(select(AuditEvent.action)).all()
-    assert "login.succeeded" in actions
+    assert "auth.login.succeeded" in actions
 
 
 @pytest.mark.parametrize(
@@ -141,7 +155,22 @@ def test_postgres_tenant_isolation_constraints_and_rollback(postgres_client) -> 
     client, session_factory = postgres_client
     hospital_a_id = "11111111-1111-4111-8111-111111111111"
 
-    login_response = client.post("/api/v1/auth/dev-login")
+    with session_factory() as session:
+        from app.auth.bootstrap import bootstrap_initial_admin
+
+        bootstrap_initial_admin(
+            session,
+            hospital_id=UUID(hospital_a_id),
+            email="pg-tenant-admin@example.com",
+            display_name="Postgres Tenant Admin",
+            password="PgAdminPassword123!",
+        )
+        session.commit()
+
+    login_response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "pg-tenant-admin@example.com", "password": "PgAdminPassword123!"},
+    )
     assert login_response.status_code == 200
     cookies = {
         SESSION_COOKIE_NAME: login_response.cookies[SESSION_COOKIE_NAME],
@@ -348,7 +377,22 @@ def test_postgres_voice_sessions_and_knowledge_fts(postgres_client) -> None:
         assert stored_session.cleared_at is not None
 
     # Staff login + KnowledgeDocument persistence + PostgreSQL FTS retrieval
-    login_response = client.post("/api/v1/auth/dev-login")
+    with session_factory() as session:
+        from app.auth.bootstrap import bootstrap_initial_admin
+
+        bootstrap_initial_admin(
+            session,
+            hospital_id=UUID(hospital_a_id),
+            email="pg-tenant-admin@example.com",
+            display_name="Postgres Tenant Admin",
+            password="PgAdminPassword123!",
+        )
+        session.commit()
+
+    login_response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "pg-tenant-admin@example.com", "password": "PgAdminPassword123!"},
+    )
     assert login_response.status_code == 200
     cookies = {
         SESSION_COOKIE_NAME: login_response.cookies[SESSION_COOKIE_NAME],

@@ -15,7 +15,7 @@ import {
   getApiBaseUrl,
   readCsrfToken,
 } from "@/lib/api/client";
-import { devLogin as apiDevLogin, logout as apiLogout } from "@/lib/api/auth.service";
+import { login as apiLogin, logout as apiLogout } from "@/lib/api/auth.service";
 
 export type Membership = {
   membership_id: string;
@@ -51,7 +51,7 @@ export type StaffWorkspaceContextValue = {
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   hasPermission: (permission: string) => boolean;
   setError: (message: string) => void;
-  loginDev: () => Promise<void>;
+  loginWithPassword: (email: string, password: string) => Promise<void>;
   logoutUser: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -254,17 +254,20 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
     [apiBaseUrl, hospitalId],
   );
 
-  const loginDev = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError("");
-      await apiDevLogin();
-      await fetchSession();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Development sign-in failed.");
-      setLoading(false);
-    }
-  }, [fetchSession]);
+  const loginWithPassword = useCallback(
+    async (email: string, password: string) => {
+      try {
+        setLoading(true);
+        setError("");
+        await apiLogin(email, password);
+        await fetchSession();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Invalid email or password.");
+        setLoading(false);
+      }
+    },
+    [fetchSession],
+  );
 
   const logoutUser = useCallback(async () => {
     try {
@@ -312,7 +315,7 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
       request,
       hasPermission,
       setError,
-      loginDev,
+      loginWithPassword,
       logoutUser,
       refresh: fetchSession,
     }),
@@ -326,7 +329,7 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
       error,
       request,
       hasPermission,
-      loginDev,
+      loginWithPassword,
       logoutUser,
       fetchSession,
     ],
@@ -354,13 +357,12 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
           {!loading && !identity ? (
             <div className="space-y-4 py-4">
               <p>Staff sign-in is required to access hospital records.</p>
-              <button
-                type="button"
-                onClick={() => void loginDev()}
-                className="px-4 py-2 rounded-xl bg-teal-800 text-white font-bold text-sm shadow-sm hover:bg-teal-700"
+              <Link
+                href="/staff"
+                className="inline-block px-4 py-2 rounded-xl bg-teal-800 text-white font-bold text-sm shadow-sm hover:bg-teal-700"
               >
-                Sign in with Development Account
-              </button>
+                Go to Staff Sign-In
+              </Link>
             </div>
           ) : null}
           {identity && identity.memberships.length === 0 ? (

@@ -9,12 +9,10 @@ description = "VoiceCare modular monolith API"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.14,<2",
-    "authlib>=1.6,<2",
+    "argon2-cffi>=23.1,<26",
     "email-validator>=2,<3",
     "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
-    "itsdangerous>=2.2,<3",
-    "joserfc>=1.6.8,<2",
     "psycopg[binary]>=3.2,<4",
     "pydantic-settings>=2.7,<3",
     "sqlalchemy>=2.0,<3",

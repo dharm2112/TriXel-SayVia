@@ -27,13 +27,33 @@ export async function getMe(): Promise<StaffIdentityResponse> {
 }
 
 /**
- * Initiates development login (available when APP_ENV=development and AUTH_MODE=development).
+ * Authenticates staff with email and password.
  * Automatically sets the session cookie and CSRF cookie on the browser.
  */
-export async function devLogin(): Promise<StaffIdentityResponse> {
-  return apiFetch<StaffIdentityResponse>("/api/v1/auth/dev-login", {
+export async function login(
+  email: string,
+  password: string,
+): Promise<StaffIdentityResponse> {
+  return apiFetch<StaffIdentityResponse>("/api/v1/auth/login", {
     method: "POST",
-    skipCsrf: true, // Login endpoint initiates CSRF token creation
+    body: JSON.stringify({ email, password }),
+    skipCsrf: true,
+  });
+}
+
+/**
+ * Updates the current staff member's password and invalidates other sessions.
+ */
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/v1/auth/password/change", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
   });
 }
 
@@ -44,12 +64,4 @@ export async function logout(): Promise<void> {
   return apiFetch<void>("/api/v1/auth/logout", {
     method: "POST",
   });
-}
-
-/**
- * Returns the URL to initiate OIDC authorization redirect.
- */
-export function getOidcLoginUrl(apiBaseUrl?: string): string {
-  const base = apiBaseUrl || "";
-  return `${base}/api/v1/auth/oidc/login`;
 }

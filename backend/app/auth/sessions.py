@@ -9,8 +9,6 @@ from app.models import StaffSession
 
 SESSION_COOKIE_NAME = "voicecare_session"
 CSRF_COOKIE_NAME = "voicecare_csrf"
-DEVELOPMENT_ISSUER = "urn:voicecare:development"
-DEVELOPMENT_SUBJECT = "local-developer"
 
 
 def create_session(settings: Settings, user_id: UUID) -> tuple[StaffSession, str, str]:

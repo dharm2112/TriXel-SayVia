@@ -1,300 +1,222 @@
 import hmac
 from datetime import datetime, timezone
 
-import httpx
-from authlib.integrations.starlette_client.apps import StarletteOAuth2App
-from authlib.integrations.base_client.errors import OAuthError
-from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse
-from joserfc.errors import JoseError
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import (
-    AuthenticatedStaff,
-    get_authenticated_staff,
+from app.auth.dependencies import AuthenticatedStaff, get_authenticated_staff
+from app.auth.passwords import (
+    hash_password,
+    needs_rehash,
+    validate_password_strength,
+    verify_password,
 )
-from app.auth.sessions import (
-    CSRF_COOKIE_NAME,
-    DEVELOPMENT_ISSUER,
-    DEVELOPMENT_SUBJECT,
-    SESSION_COOKIE_NAME,
-    create_session,
-)
+from app.auth.permissions import StaffRole
+from app.auth.sessions import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, create_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import Hospital, HospitalMembership, StaffUser
-from app.schemas import MembershipSummary, StaffIdentityResponse
+from app.models import Hospital, HospitalMembership, StaffSession, StaffUser
+from app.schemas import (
+    AuthLoginRequest,
+    AuthPasswordChangeRequest,
+    MembershipSummary,
+    StaffIdentityResponse,
+)
 from app.services.audit import record_audit_event
+from app.services.rate_limit import InMemoryRateLimiter
 
-router = APIRouter(prefix="/auth", tags=["staff authentication"])
+router = APIRouter(prefix="/auth", tags=["authentication"])
+
+# Note: InMemoryRateLimiter is process-local. Multi-instance deployments behind a
+# load balancer should back login throttling with a shared store (e.g., Redis) or
+# edge WAF rate limiting in addition to this per-worker limiter.
+_login_rate_limiter = InMemoryRateLimiter(max_requests=5, window_seconds=300)
 
 
-def _oidc_client(settings: Settings) -> StarletteOAuth2App:
-    oauth = OAuth()
-    oauth.register(
-        name="voicecare",
-        server_metadata_url=settings.oidc_discovery_url,
-        client_id=settings.oidc_client_id,
-        client_secret=settings.oidc_client_secret,
-        client_kwargs={"scope": "openid email profile"},
+def reset_login_rate_limiter_for_tests(
+    *,
+    max_requests: int = 5,
+    window_seconds: int = 300,
+) -> None:
+    """Reset the in-memory login rate limiter for deterministic test runs."""
+    global _login_rate_limiter
+    _login_rate_limiter = InMemoryRateLimiter(
+        max_requests=max_requests,
+        window_seconds=window_seconds,
     )
-    return oauth.voicecare
+
+
+def _client_ip(request: Request) -> str:
+    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    if forwarded_for:
+        return forwarded_for
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
 
 
 def _set_session_cookies(
     response: Response,
     settings: Settings,
-    session_token: str,
+    token: str,
     csrf_token: str,
 ) -> None:
     max_age = settings.session_ttl_minutes * 60
+    samesite = "none" if settings.session_cookie_secure else "lax"
     response.set_cookie(
-        SESSION_COOKIE_NAME,
-        session_token,
+        key=SESSION_COOKIE_NAME,
+        value=token,
         max_age=max_age,
         httponly=True,
         secure=settings.session_cookie_secure,
-        samesite="strict",
+        samesite=samesite,
         path="/api/v1",
     )
     response.set_cookie(
-        CSRF_COOKIE_NAME,
-        csrf_token,
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
         max_age=max_age,
         httponly=False,
         secure=settings.session_cookie_secure,
-        samesite="strict",
+        samesite=samesite,
         path="/",
     )
 
 
-def _staff_identity(db: Session, user: StaffUser) -> StaffIdentityResponse:
-    memberships = db.execute(
-        select(HospitalMembership, Hospital.name)
+def _clear_session_cookies(response: Response, settings: Settings) -> None:
+    samesite = "none" if settings.session_cookie_secure else "lax"
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/api/v1",
+        secure=settings.session_cookie_secure,
+        samesite=samesite,
+    )
+    response.delete_cookie(
+        key=CSRF_COOKIE_NAME,
+        path="/",
+        secure=settings.session_cookie_secure,
+        samesite=samesite,
+    )
+
+
+def _require_csrf_header(request: Request, db: Session, user_id) -> None:
+    csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+    csrf_header = request.headers.get("X-CSRF-Token")
+    if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+        record_audit_event(
+            db,
+            "authorization.denied",
+            "failure",
+            actor_user_id=user_id,
+            reason_code="CSRF_VALIDATION_FAILED",
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "CSRF_VALIDATION_FAILED", "message": "Request could not be verified."},
+        )
+
+
+def _active_memberships_for_user(db: Session, user_id) -> list[MembershipSummary]:
+    rows = db.execute(
+        select(HospitalMembership, Hospital)
         .join(Hospital, Hospital.hospital_id == HospitalMembership.hospital_id)
         .where(
-            HospitalMembership.user_id == user.user_id,
+            HospitalMembership.user_id == user_id,
             HospitalMembership.is_active.is_(True),
             Hospital.is_active.is_(True),
         )
         .order_by(Hospital.name)
     ).all()
-    return StaffIdentityResponse(
-        user_id=user.user_id,
-        display_name=user.display_name,
-        email=user.email,
-        memberships=[
-            MembershipSummary(
-                membership_id=membership.membership_id,
-                hospital_id=membership.hospital_id,
-                hospital_name=hospital_name,
-                role=membership.role,
-                is_active=membership.is_active,
-            )
-            for membership, hospital_name in memberships
-        ],
-    )
+    return [
+        MembershipSummary(
+            membership_id=membership.membership_id,
+            hospital_id=hospital.hospital_id,
+            hospital_name=hospital.name,
+            role=StaffRole(membership.role),
+            is_active=membership.is_active,
+        )
+        for membership, hospital in rows
+    ]
 
 
-@router.get("/oidc/login")
-async def oidc_login(
+@router.post("/login", response_model=StaffIdentityResponse)
+def login(
+    body: AuthLoginRequest,
     request: Request,
-    settings: Settings = Depends(get_settings),
-) -> RedirectResponse:
-    if settings.auth_mode != "oidc":
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "OIDC_NOT_ENABLED", "message": "OIDC login is not enabled."},
-        )
-    try:
-        return await _oidc_client(settings).authorize_redirect(
-            request,
-            redirect_uri=settings.oidc_redirect_uri,
-        )
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "IDENTITY_PROVIDER_UNAVAILABLE",
-                "message": "Staff sign-in is temporarily unavailable.",
-            },
-        ) from exc
-
-
-@router.get("/oidc/callback")
-async def oidc_callback(
-    request: Request,
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> RedirectResponse:
-    if settings.auth_mode != "oidc":
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "OIDC_NOT_ENABLED", "message": "OIDC login is not enabled."},
-        )
-
-    try:
-        token = await _oidc_client(settings).authorize_access_token(request)
-    except (OAuthError, JoseError) as exc:
-        record_audit_event(
-            db,
-            "login.failed",
-            "failure",
-            reason_code="OIDC_PROVIDER_REJECTED",
-        )
-        raise HTTPException(
-            status_code=401,
-            detail={"code": "LOGIN_FAILED", "message": "Staff sign-in could not be completed."},
-        ) from exc
-    except httpx.HTTPError as exc:
-        record_audit_event(
-            db,
-            "login.failed",
-            "failure",
-            reason_code="OIDC_PROVIDER_UNAVAILABLE",
-        )
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "IDENTITY_PROVIDER_UNAVAILABLE",
-                "message": "Staff sign-in is temporarily unavailable.",
-            },
-        ) from exc
-
-    claims = token.get("userinfo")
-    subject = claims.get("sub") if claims is not None else None
-    if not isinstance(subject, str) or not subject:
-        record_audit_event(
-            db,
-            "login.failed",
-            "failure",
-            reason_code="OIDC_SUBJECT_MISSING",
-        )
-        raise HTTPException(
-            status_code=401,
-            detail={"code": "LOGIN_FAILED", "message": "Staff sign-in could not be completed."},
-        )
-
-    user = db.scalar(
-        select(StaffUser).where(
-            StaffUser.oidc_issuer == settings.oidc_issuer,
-            StaffUser.oidc_subject == subject,
-        )
-    )
-    if user is None or not user.is_active:
-        record_audit_event(
-            db,
-            "login.failed",
-            "failure",
-            actor_user_id=user.user_id if user is not None else None,
-            reason_code="STAFF_ACCOUNT_UNAVAILABLE",
-        )
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "STAFF_ACCOUNT_UNAVAILABLE", "message": "Staff account is unavailable."},
-        )
-
-    request.session.clear()
-    session, session_token, csrf_token = create_session(settings, user.user_id)
-    db.add(session)
-    record_audit_event(
-        db,
-        "login.succeeded",
-        "success",
-        actor_user_id=user.user_id,
-    )
-    response = RedirectResponse(settings.staff_frontend_url, status_code=303)
-    _set_session_cookies(response, settings, session_token, csrf_token)
-    return response
-
-
-@router.post("/dev-login", response_model=StaffIdentityResponse)
-def development_login(
     response: Response,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> StaffIdentityResponse:
-    if settings.app_environment != "development" or settings.auth_mode != "development":
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "DEVELOPMENT_AUTH_DISABLED", "message": "Development sign-in is disabled."},
-        )
+    normalized_email = str(body.email).strip().lower()
+    ip_key = f"ip:{_client_ip(request)}"
+    email_key = f"email:{normalized_email}"
 
-    hospital = db.scalar(
-        select(Hospital).where(
-            Hospital.hospital_id == settings.hospital_id,
-            Hospital.is_active.is_(True),
+    if not _login_rate_limiter.check(ip_key) or not _login_rate_limiter.check(email_key):
+        record_audit_event(
+            db,
+            "auth.login.rate_limited",
+            "failure",
+            reason_code="LOGIN_RATE_LIMITED",
         )
-    )
-    if hospital is None:
+        db.commit()
         raise HTTPException(
-            status_code=503,
-            detail={"code": "HOSPITAL_NOT_CONFIGURED", "message": "Demo hospital is not configured."},
+            status_code=429,
+            detail={
+                "code": "RATE_LIMIT_EXCEEDED",
+                "message": "Too many sign-in attempts. Please wait and try again.",
+            },
         )
 
     user = db.scalar(
-        select(StaffUser).where(
-            StaffUser.oidc_issuer == DEVELOPMENT_ISSUER,
-            StaffUser.oidc_subject == DEVELOPMENT_SUBJECT,
-        )
+        select(StaffUser).where(func.lower(StaffUser.email) == normalized_email)
     )
-    if user is None:
-        user = StaffUser(
-            oidc_issuer=DEVELOPMENT_ISSUER,
-            oidc_subject=DEVELOPMENT_SUBJECT,
-            email="developer@example.invalid",
-            display_name="VoiceCare Local Developer",
-        )
-        db.add(user)
-        db.flush()
-        membership = HospitalMembership(
-            hospital_id=hospital.hospital_id,
-            user_id=user.user_id,
-            role="hospital_admin",
-        )
-        db.add(membership)
-    elif not user.is_active:
+    password_ok = verify_password(user.password_hash if user is not None else None, body.password)
+    memberships = (
+        _active_memberships_for_user(db, user.user_id)
+        if user is not None and user.is_active and password_ok
+        else []
+    )
+
+    if user is None or not user.is_active or not password_ok or not memberships:
         record_audit_event(
             db,
-            "login.failed",
+            "auth.login.failed",
             "failure",
-            hospital_id=hospital.hospital_id,
-            actor_user_id=user.user_id,
-            reason_code="STAFF_ACCOUNT_INACTIVE",
+            actor_user_id=user.user_id if user is not None else None,
+            reason_code="INVALID_CREDENTIALS",
         )
+        db.commit()
         raise HTTPException(
-            status_code=403,
-            detail={"code": "STAFF_ACCOUNT_UNAVAILABLE", "message": "Staff account is unavailable."},
-        )
-    else:
-        membership = db.scalar(
-            select(HospitalMembership).where(
-                HospitalMembership.user_id == user.user_id,
-                HospitalMembership.hospital_id == hospital.hospital_id,
-            )
-        )
-    if membership is None:
-        db.add(
-            HospitalMembership(
-                hospital_id=hospital.hospital_id,
-                user_id=user.user_id,
-                role="hospital_admin",
-            )
+            status_code=401,
+            detail={
+                "code": "INVALID_CREDENTIALS",
+                "message": "Invalid email or password.",
+            },
         )
 
-    session, session_token, csrf_token = create_session(settings, user.user_id)
+    if user.password_hash and needs_rehash(user.password_hash):
+        user.password_hash = hash_password(body.password)
+
+    session, token, csrf_token = create_session(settings, user.user_id)
     db.add(session)
     record_audit_event(
         db,
-        "login.succeeded",
+        "auth.login.succeeded",
         "success",
-        hospital_id=hospital.hospital_id,
+        hospital_id=memberships[0].hospital_id,
         actor_user_id=user.user_id,
     )
-    _set_session_cookies(response, settings, session_token, csrf_token)
-    return _staff_identity(db, user)
+    db.commit()
+
+    _set_session_cookies(response, settings, token, csrf_token)
+    return StaffIdentityResponse(
+        user_id=user.user_id,
+        display_name=user.display_name,
+        email=user.email,
+        memberships=memberships,
+    )
 
 
 @router.get("/me", response_model=StaffIdentityResponse)
@@ -302,53 +224,96 @@ def get_current_identity(
     authenticated: AuthenticatedStaff = Depends(get_authenticated_staff),
     db: Session = Depends(get_db),
 ) -> StaffIdentityResponse:
-    return _staff_identity(db, authenticated.user)
+    memberships = _active_memberships_for_user(db, authenticated.user.user_id)
+    return StaffIdentityResponse(
+        user_id=authenticated.user.user_id,
+        display_name=authenticated.user.display_name,
+        email=authenticated.user.email,
+        memberships=memberships,
+    )
 
 
-@router.post("/logout", status_code=204)
+@router.post("/password/change")
+def change_password(
+    body: AuthPasswordChangeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    authenticated: AuthenticatedStaff = Depends(get_authenticated_staff),
+) -> dict[str, str]:
+    _require_csrf_header(request, db, authenticated.user.user_id)
+
+    if not verify_password(authenticated.user.password_hash, body.current_password):
+        record_audit_event(
+            db,
+            "auth.password.change_failed",
+            "failure",
+            actor_user_id=authenticated.user.user_id,
+            reason_code="INVALID_CURRENT_PASSWORD",
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "INVALID_CREDENTIALS",
+                "message": "Current password is incorrect.",
+            },
+        )
+
+    try:
+        validate_password_strength(body.new_password)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "WEAK_PASSWORD", "message": str(exc)},
+        ) from exc
+
+    if body.new_password == body.current_password:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "PASSWORD_UNCHANGED",
+                "message": "New password must differ from your current password.",
+            },
+        )
+
+    now = datetime.now(timezone.utc)
+    authenticated.user.password_hash = hash_password(body.new_password)
+    db.execute(
+        update(StaffSession)
+        .where(
+            StaffSession.user_id == authenticated.user.user_id,
+            StaffSession.session_id != authenticated.session.session_id,
+            StaffSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    record_audit_event(
+        db,
+        "auth.password.changed",
+        "success",
+        actor_user_id=authenticated.user.user_id,
+    )
+    db.commit()
+    return {"status": "password_updated"}
+
+
+@router.post("/logout")
 def logout(
     request: Request,
     response: Response,
-    authenticated: AuthenticatedStaff = Depends(get_authenticated_staff),
     db: Session = Depends(get_db),
+    authenticated: AuthenticatedStaff = Depends(get_authenticated_staff),
     settings: Settings = Depends(get_settings),
-) -> Response:
-    csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
-    csrf_header = request.headers.get("X-CSRF-Token")
-    if not csrf_cookie or not csrf_header or not hmac.compare_digest(
-        csrf_cookie, csrf_header
-    ):
-        record_audit_event(
-            db,
-            "authorization.denied",
-            "failure",
-            actor_user_id=authenticated.user.user_id,
-            reason_code="CSRF_VALIDATION_FAILED",
-        )
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "CSRF_VALIDATION_FAILED", "message": "Request could not be verified."},
-        )
+) -> dict[str, str]:
+    _require_csrf_header(request, db, authenticated.user.user_id)
 
     authenticated.session.revoked_at = datetime.now(timezone.utc)
     record_audit_event(
         db,
-        "logout",
+        "auth.logout",
         "success",
         actor_user_id=authenticated.user.user_id,
     )
-    response.delete_cookie(
-        SESSION_COOKIE_NAME,
-        secure=settings.session_cookie_secure,
-        httponly=True,
-        samesite="strict",
-        path="/api/v1",
-    )
-    response.delete_cookie(
-        CSRF_COOKIE_NAME,
-        secure=settings.session_cookie_secure,
-        samesite="strict",
-        path="/",
-    )
-    response.status_code = 204
-    return response
+    db.commit()
+    _clear_session_cookies(response, settings)
+    return {"status": "signed_out"}
