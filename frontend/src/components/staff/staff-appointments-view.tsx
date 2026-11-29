@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   type Appointment,
   type AppointmentOptions,
@@ -8,6 +8,7 @@ import {
 } from "@/lib/staff-contracts";
 import { useStaffWorkspace } from "@/app/staff/staff-workspace";
 import { appointmentApi } from "@/lib/api";
+import { connectQueueWebSocket } from "@/lib/queue-api";
 
 export function StaffAppointmentsView() {
   const { hospitalId, request } = useStaffWorkspace();
@@ -23,6 +24,12 @@ export function StaffAppointmentsView() {
   const [slotDocId, setSlotDocId] = useState("");
   const [slotStart, setSlotStart] = useState("");
   const [slotEnd, setSlotEnd] = useState("");
+  const [editRoomDocId, setEditRoomDocId] = useState("");
+  const [editRoomNumber, setEditRoomNumber] = useState("");
+  const [editFloorNumber, setEditFloorNumber] = useState("");
+  const [editBuildingName, setEditBuildingName] = useState("");
+  const [editWing, setEditWing] = useState("");
+  const [editLocationDesc, setEditLocationDesc] = useState("");
   const [cancelModalApt, setCancelModalApt] = useState<Appointment | null>(null);
   const [options, setOptions] = useState<AppointmentOptions>({
     departments: [],
@@ -31,50 +38,25 @@ export function StaffAppointmentsView() {
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const [appointments, setAppointments] = useState<Appointment[]>([
-    {
-      appointment_id: "apt-101",
-      patient_id: "p-01",
-      patient_name: "Rajesh Chandra Shah",
-      department_id: "dept-1",
-      department_name: "General Medicine",
-      doctor_id: "doc-1",
-      doctor_name: "Dr. Ananya Sharma",
-      slot_id: "slot-01",
-      starts_at: "2026-11-28T09:30:00Z",
-      ends_at: "2026-11-28T10:00:00Z",
-      status: "confirmed",
-      created_at: "2026-11-20T10:00:00Z",
-    },
-    {
-      appointment_id: "apt-102",
-      patient_id: "p-02",
-      patient_name: "Kavita M. Patel",
-      department_id: "dept-2",
-      department_name: "Cardiology",
-      doctor_id: "doc-2",
-      doctor_name: "Dr. Rajesh K. Patel",
-      slot_id: "slot-02",
-      starts_at: "2026-11-28T10:30:00Z",
-      ends_at: "2026-11-28T11:00:00Z",
-      status: "scheduled",
-      created_at: "2026-11-21T11:00:00Z",
-    },
-    {
-      appointment_id: "apt-103",
-      patient_id: "p-03",
-      patient_name: "Arjun Vikram Verma",
-      department_id: "dept-3",
-      department_name: "Orthopedics",
-      doctor_id: "doc-3",
-      doctor_name: "Dr. Vikram Sengupta",
-      slot_id: "slot-03",
-      starts_at: "2026-11-28T11:30:00Z",
-      ends_at: "2026-11-28T12:00:00Z",
-      status: "scheduled",
-      created_at: "2026-11-22T14:00:00Z",
-    },
-  ]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+
+  const loadAppointments = useCallback(() => {
+    if (!hospitalId) return;
+    request<Appointment[]>(
+      `/api/v1/staff/appointments?date=${encodeURIComponent(selectedDate)}`,
+    )
+      .then((results) => {
+        if (Array.isArray(results)) {
+          setAppointments(results);
+        }
+      })
+      .catch(() => {
+        // leave current state
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [hospitalId, selectedDate, request]);
 
   // Load scheduling options
   useEffect(() => {
@@ -101,21 +83,26 @@ export function StaffAppointmentsView() {
       `/api/v1/staff/appointments?date=${encodeURIComponent(selectedDate)}`,
     )
       .then((results) => {
-        if (active && Array.isArray(results) && results.length > 0) {
+        if (active && Array.isArray(results)) {
           setAppointments(results);
         }
       })
       .catch(() => {
-        // retain baseline
+        // keep current state
       })
       .finally(() => {
         if (active) setLoading(false);
       });
 
+    const disconnect = connectQueueWebSocket(() => {
+      if (active) loadAppointments();
+    });
+
     return () => {
       active = false;
+      disconnect();
     };
-  }, [hospitalId, selectedDate, request]);
+  }, [hospitalId, selectedDate, request, loadAppointments]);
 
   const handleUpdateStatus = async (
     aptId: string,
@@ -315,6 +302,87 @@ export function StaffAppointmentsView() {
               className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
             >
               Add Slot
+            </button>
+          </form>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const docId = editRoomDocId || options.doctors[0]?.doctor_id;
+              if (!docId || !hospitalId) return;
+              try {
+                await request(`/api/v1/staff/doctors/${docId}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    room_number: editRoomNumber || null,
+                    floor_number: editFloorNumber || null,
+                    building_name: editBuildingName || null,
+                    wing: editWing || null,
+                    location_description: editLocationDesc || null,
+                  }),
+                });
+                setStatusMessage("Updated doctor room location in PostgreSQL.");
+              } catch (err) {
+                setStatusMessage(err instanceof Error ? err.message : "Could not update room location.");
+              }
+            }}
+            className="md:col-span-2 space-y-2.5 bg-white p-4 rounded-xl border border-slate-200"
+          >
+            <h2 className="text-sm font-black text-slate-900">Edit Doctor Room &amp; Location</h2>
+            <div className="grid sm:grid-cols-3 gap-2">
+              <select
+                aria-label="Select doctor for room update"
+                value={editRoomDocId || options.doctors[0]?.doctor_id || ""}
+                onChange={(e) => setEditRoomDocId(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
+              >
+                {options.doctors.map((doc) => (
+                  <option key={doc.doctor_id} value={doc.doctor_id}>
+                    {doc.display_name} ({doc.specialty})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Room number (e.g. Room 305)"
+                value={editRoomNumber}
+                onChange={(e) => setEditRoomNumber(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Floor (e.g. 3rd Floor)"
+                value={editFloorNumber}
+                onChange={(e) => setEditFloorNumber(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Building (e.g. Main Block)"
+                value={editBuildingName}
+                onChange={(e) => setEditBuildingName(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Wing (e.g. East Wing)"
+                value={editWing}
+                onChange={(e) => setEditWing(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Directions / description"
+                value={editLocationDesc}
+                onChange={(e) => setEditLocationDesc(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+            >
+              Save Room Location
             </button>
           </form>
         </div>

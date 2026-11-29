@@ -167,13 +167,13 @@ describe("FE-05: Staff Portal RBAC & prototype notices", () => {
     expect(html).not.toContain("Dr. Priya Patel");
   });
 
-  it("renders live StaffQueueView without fake tokens and prototype notice in StaffSettingsView", () => {
+  it("renders live StaffQueueView without fake tokens and real Hospital Settings form", () => {
     const queueHtml = renderToStaticMarkup(<StaffQueueView />);
     expect(queueHtml).toContain("Live Queue &amp; Check-in Control");
     expect(queueHtml).not.toContain("Ramesh Chandra Shah");
 
     const settingsHtml = renderToStaticMarkup(<StaffSettingsView />);
-    expect(settingsHtml).toContain('role="note"');
-    expect(settingsHtml).toContain("Prototype Preview");
+    expect(settingsHtml).toContain("Hospital Operational Settings");
+    expect(settingsHtml).not.toContain("Prototype Preview");
   });
 });

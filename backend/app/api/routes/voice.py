@@ -25,6 +25,7 @@ from app.services.llm import (
     LLMProvider,
     LocalOllamaLLMAdapter,
 )
+from app.services.doctor_location import handle_doctor_location_query
 from app.services.orchestrator import orchestrate_voice_turn
 from app.services.voice_booking import handle_voice_booking_or_queue_turn
 from app.services.rate_limit import voice_rate_limiter
@@ -321,14 +322,24 @@ async def submit_voice_turn(
         if booking_handled is not None:
             result, updated_booking_state = booking_handled
         else:
-            result = await orchestrate_voice_turn(
+            location_handled = handle_doctor_location_query(
+                db,
+                settings=settings,
                 text=payload.text,
                 language=payload.language,
-                db=db,
-                settings=settings,
-                history=history,
-                llm_provider=llm,
+                booking_state=voice_session.booking_state if voice_session is not None else None,
             )
+            if location_handled is not None:
+                result, updated_booking_state = location_handled
+            else:
+                result = await orchestrate_voice_turn(
+                    text=payload.text,
+                    language=payload.language,
+                    db=db,
+                    settings=settings,
+                    history=history,
+                    llm_provider=llm,
+                )
         if voice_session is not None:
             record_voice_exchange(
                 db,

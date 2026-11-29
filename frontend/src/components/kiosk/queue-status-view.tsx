@@ -25,8 +25,23 @@ interface QueueStatusViewProps {
 export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
   const t = TRANSLATIONS[language];
   const containerRef = useRef<HTMLDivElement>(null);
-  const [tokenInput, setTokenInput] = useState("");
-  const [searchedToken, setSearchedToken] = useState<string | null>(null);
+  const [tokenInput, setTokenInput] = useState(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return window.sessionStorage.getItem("voicecare.last_token") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [searchedToken, setSearchedToken] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const saved = window.sessionStorage.getItem("voicecare.last_token");
+      return saved ? saved.trim().toUpperCase() : null;
+    } catch {
+      return null;
+    }
+  });
   const [queueData, setQueueData] = useState<PublicQueueStatus | null>(null);
   const [liveServing, setLiveServing] = useState<string | null>(null);
   const [liveWaitingCount, setLiveWaitingCount] = useState<number>(0);
@@ -168,8 +183,11 @@ export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
                 <span>Est. Wait</span>
               </div>
               <div className="text-2xl font-black">
-                {queueData ? `${queueData.estimated_wait_minutes} min` : "—"}
+                {queueData ? `~${queueData.estimated_wait_minutes} min` : "—"}
               </div>
+              {queueData && (
+                <div className="text-[10px] text-teal-200/80">Estimated wait time</div>
+              )}
             </div>
           </div>
         </div>

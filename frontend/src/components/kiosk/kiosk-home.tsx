@@ -29,7 +29,7 @@ import {
   transcribeVoiceAudio,
   VoiceApiError,
 } from "@/lib/voice-api";
-import { connectQueueWebSocket } from "@/lib/queue-api";
+import { connectQueueWebSocket, fetchPublicQueueStatus, type PublicQueueStatus } from "@/lib/queue-api";
 import {
   convertRecordingToWav,
   type AssistantReply,
@@ -60,6 +60,7 @@ export function KioskHome({
   const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null);
   const [hasAudioConsent, setHasAudioConsent] = useState(false);
   const [bookingMeta, setBookingMeta] = useState<Record<string, unknown> | null>(null);
+  const [confirmedQueue, setConfirmedQueue] = useState<PublicQueueStatus | null>(null);
   const [liveServingToken, setLiveServingToken] = useState<string | null>(null);
   const [textInput, setTextInput] = useState("");
   const [isMuted, setIsMuted] = useState(false);
@@ -191,7 +192,23 @@ export function KioskHome({
         if (sessionGeneration !== sessionGenerationRef.current) return;
 
         setAssistantReply(reply);
-        if (bookingMetadata) setBookingMeta(bookingMetadata);
+        if (bookingMetadata) {
+          setBookingMeta(bookingMetadata);
+          if (typeof bookingMetadata.last_token_number === "string") {
+            const token = bookingMetadata.last_token_number;
+            try {
+              window.sessionStorage.setItem("voicecare.last_token", token);
+            } catch {
+              // ignore storage errors
+            }
+            void fetchPublicQueueStatus({ tokenNumber: token })
+              .then((q) => {
+                setConfirmedQueue(q);
+                if (q.current_serving_token) setLiveServingToken(q.current_serving_token);
+              })
+              .catch(() => {});
+          }
+        }
         if (reply.kind === "human_help") {
           onEmergencyClick();
         }
@@ -291,10 +308,32 @@ export function KioskHome({
   };
 
   useEffect(() => {
+    let active = true;
+    const refreshSavedToken = () => {
+      try {
+        const savedToken = window.sessionStorage.getItem("voicecare.last_token");
+        if (!savedToken) return;
+        void fetchPublicQueueStatus({ tokenNumber: savedToken })
+          .then((q) => {
+            if (!active) return;
+            setConfirmedQueue(q);
+            if (q.current_serving_token) setLiveServingToken(q.current_serving_token);
+          })
+          .catch(() => {});
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    refreshSavedToken();
     const disconnect = connectQueueWebSocket((snapshot) => {
       setLiveServingToken(snapshot.current_serving_token);
+      refreshSavedToken();
     });
-    return disconnect;
+    return () => {
+      active = false;
+      disconnect();
+    };
   }, []);
 
   const triggerWelcomeGreeting = () => {
@@ -435,6 +474,13 @@ export function KioskHome({
     speechAudio.stop();
     setTranscript("");
     setAssistantReply(null);
+    setBookingMeta(null);
+    setConfirmedQueue(null);
+    try {
+      window.sessionStorage.removeItem("voicecare.last_token");
+    } catch {
+      // ignore
+    }
     setStatusMessage("");
     setHasAudioConsent(false);
     setVoiceState("idle");
@@ -657,18 +703,90 @@ export function KioskHome({
               <p className="text-base sm:text-lg font-semibold text-teal-50 leading-relaxed">
                 {assistantReply.text}
               </p>
-              {typeof bookingMeta?.last_token_number === "string" && (
-                <div className="mt-3 rounded-xl bg-emerald-500/15 border border-emerald-300/30 p-3 text-xs text-emerald-50 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    <strong className="font-mono text-sm">Token {bookingMeta.last_token_number}</strong>
-                    {typeof bookingMeta.doctor_name === "string" ? ` · ${bookingMeta.doctor_name}` : ""}
-                    {typeof bookingMeta.slot_label === "string" ? ` · ${bookingMeta.slot_label}` : ""}
-                  </span>
-                  {liveServingToken && (
-                    <span className="font-mono text-[11px] bg-emerald-950/50 px-2 py-0.5 rounded">
-                      Now Serving: {liveServingToken}
+              {bookingMeta &&
+                typeof bookingMeta.doctor_location === "object" &&
+                bookingMeta.doctor_location !== null && (() => {
+                  const loc = bookingMeta.doctor_location as {
+                    display_name?: string;
+                    specialty?: string;
+                    department_name?: string;
+                    room_number?: string | null;
+                    floor_number?: string | null;
+                    building_name?: string | null;
+                    wing?: string | null;
+                    location_description?: string | null;
+                    navigation_route?: {
+                      total_distance_meters?: number;
+                      steps?: Array<{ location_name: string; floor_name: string }>;
+                    } | null;
+                  };
+                  return (
+                    <div
+                      className="mt-3 rounded-xl bg-white/95 text-slate-900 border border-teal-200 p-4 space-y-2 shadow-sm"
+                      aria-label="Doctor Location Card"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="text-base font-black text-slate-900">{loc.display_name}</div>
+                          <div className="text-xs font-bold text-teal-700">
+                            {loc.specialty} · {loc.department_name}
+                          </div>
+                        </div>
+                        <span className="px-3 py-1 rounded-lg bg-teal-900 text-white font-mono text-sm font-black">
+                          {loc.room_number || "Room Unavailable"}
+                        </span>
+                      </div>
+                      {(loc.floor_number || loc.building_name || loc.wing) && (
+                        <div className="text-xs font-semibold text-slate-700">
+                          {[loc.floor_number, loc.building_name, loc.wing].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                      {loc.location_description && (
+                        <p className="text-xs text-slate-600 leading-relaxed">{loc.location_description}</p>
+                      )}
+                      {loc.navigation_route?.steps && loc.navigation_route.steps.length > 0 && (
+                        <div className="text-xs font-semibold text-teal-900 bg-teal-50 rounded-lg p-2">
+                          Route ({loc.navigation_route.total_distance_meters}m):{" "}
+                          {loc.navigation_route.steps.map((s) => s.location_name).join(" → ")}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onNavigateAction("navigation")}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+                      >
+                        <Map className="w-3.5 h-3.5" />
+                        <span>Open Hospital Map</span>
+                      </button>
+                    </div>
+                  );
+                })()}
+              {(confirmedQueue || typeof bookingMeta?.last_token_number === "string") && (
+                <div className="mt-3 rounded-xl bg-emerald-500/15 border border-emerald-300/30 p-3.5 text-xs text-emerald-50 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-sm font-black">
+                      Token {confirmedQueue?.token_number ?? String(bookingMeta?.last_token_number ?? "")}
                     </span>
-                  )}
+                    <span className="uppercase font-bold px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-200">
+                      {confirmedQueue?.status ?? "waiting"}
+                    </span>
+                  </div>
+                  <div className="text-emerald-100/90">
+                    {confirmedQueue?.doctor_name ?? (typeof bookingMeta?.doctor_name === "string" ? bookingMeta.doctor_name : "")}
+                    {confirmedQueue?.doctor_specialty ? ` (${confirmedQueue.doctor_specialty})` : ""}
+                    {confirmedQueue?.department_name ? ` · ${confirmedQueue.department_name}` : ""}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-100/80 pt-1 border-t border-emerald-300/20">
+                    <span>
+                      Now Serving: <strong>{liveServingToken ?? confirmedQueue?.current_serving_token ?? "—"}</strong>
+                    </span>
+                    {confirmedQueue && (
+                      <span>
+                        Ahead: <strong>{confirmedQueue.patients_ahead}</strong> · Est. Wait:{" "}
+                        <strong>~{confirmedQueue.estimated_wait_minutes} min (estimate)</strong>
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
               {assistantReply.kind === "human_help" && (

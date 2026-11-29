@@ -63,6 +63,11 @@ class Doctor(Base):
     display_name: Mapped[str] = mapped_column(String(160), nullable=False)
     specialty: Mapped[str] = mapped_column(String(120), nullable=False)
     profile_summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    room_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    floor_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    building_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    wing: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    location_description: Mapped[str | None] = mapped_column(String(400), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

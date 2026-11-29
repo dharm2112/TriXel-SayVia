@@ -15,6 +15,7 @@ from app.models import (
     Department,
     Doctor,
     Patient,
+    QueueEntry,
 )
 from app.schemas import (
     AppointmentCreateRequest,
@@ -27,7 +28,8 @@ from app.schemas import (
     DoctorOption,
 )
 from app.services.audit import record_audit_event
-from app.services.queue import allocate_queue_entry
+from app.services.queue import allocate_queue_entry, get_public_queue_snapshot
+from app.services.ws_queue import queue_ws_manager
 
 router = APIRouter(prefix="/staff", tags=["staff appointments"])
 
@@ -231,7 +233,7 @@ def list_available_slots(
 
 
 @router.post("/appointments", response_model=AppointmentResponse, status_code=201)
-def book_appointment(
+async def book_appointment(
     body: AppointmentCreateRequest,
     context: StaffContext = Depends(require_permission("appointments:book")),
     db: Session = Depends(get_db),
@@ -352,6 +354,8 @@ def book_appointment(
         commit=False,
     )
     db.commit()
+    snapshot = get_public_queue_snapshot(db, hospital_id=hospital_id, queue_date=queue_date)
+    await queue_ws_manager.broadcast(hospital_id, snapshot)
     row = _appointment_row(db, hospital_id, appointment.appointment_id)
     if row is None:
         raise HTTPException(
@@ -473,7 +477,7 @@ def get_appointment(
     "/appointments/{appointment_id}/cancel",
     response_model=AppointmentResponse,
 )
-def cancel_appointment(
+async def cancel_appointment(
     appointment_id: UUID,
     context: StaffContext = Depends(require_permission("appointments:cancel")),
     db: Session = Depends(get_db),
@@ -518,6 +522,15 @@ def cancel_appointment(
 
     appointment.status = AppointmentStatus.CANCELLED.value
     slot.status = "available"
+    queue_entry = db.scalar(
+        select(QueueEntry).where(
+            QueueEntry.hospital_id == hospital_id,
+            QueueEntry.appointment_id == appointment.appointment_id,
+        )
+    )
+    if queue_entry is not None:
+        queue_entry.status = "cancelled"
+        queue_entry.completed_at = datetime.now(timezone.utc)
     record_audit_event(
         db,
         "appointment.cancelled",
@@ -530,6 +543,9 @@ def cancel_appointment(
         commit=False,
     )
     db.commit()
+    q_date = queue_entry.queue_date if queue_entry is not None else None
+    snapshot = get_public_queue_snapshot(db, hospital_id=hospital_id, queue_date=q_date)
+    await queue_ws_manager.broadcast(hospital_id, snapshot)
     row = _appointment_row(db, hospital_id, appointment_id)
     if row is None:
         raise HTTPException(
@@ -543,7 +559,7 @@ def cancel_appointment(
     "/appointments/{appointment_id}/status",
     response_model=AppointmentResponse,
 )
-def update_appointment_status(
+async def update_appointment_status(
     appointment_id: UUID,
     body: AppointmentStatusUpdateRequest,
     context: StaffContext = Depends(require_permission("appointments:status:update")),
@@ -580,6 +596,18 @@ def update_appointment_status(
 
     old_status = appointment.status
     appointment.status = next_status
+    queue_entry = db.scalar(
+        select(QueueEntry).where(
+            QueueEntry.hospital_id == hospital_id,
+            QueueEntry.appointment_id == appointment.appointment_id,
+        )
+    )
+    if queue_entry is not None and next_status in {
+        AppointmentStatus.COMPLETED.value,
+        AppointmentStatus.NO_SHOW.value,
+    }:
+        queue_entry.status = next_status
+        queue_entry.completed_at = datetime.now(timezone.utc)
     record_audit_event(
         db,
         "appointment.status.changed",
@@ -592,6 +620,9 @@ def update_appointment_status(
         commit=False,
     )
     db.commit()
+    q_date = queue_entry.queue_date if queue_entry is not None else None
+    snapshot = get_public_queue_snapshot(db, hospital_id=hospital_id, queue_date=q_date)
+    await queue_ws_manager.broadcast(hospital_id, snapshot)
     row = _appointment_row(db, hospital_id, appointment_id)
     if row is None:
         raise HTTPException(

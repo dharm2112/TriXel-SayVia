@@ -73,6 +73,24 @@ class DoctorResponse(BaseModel):
     display_name: str
     specialty: str
     profile_summary: str
+    room_number: str | None = None
+    floor_number: str | None = None
+    building_name: str | None = None
+    wing: str | None = None
+    location_description: str | None = None
+
+
+class DoctorLocationResponse(BaseModel):
+    doctor_id: UUID
+    display_name: str
+    specialty: str
+    department_id: UUID
+    department_name: str
+    room_number: str | None = None
+    floor_number: str | None = None
+    building_name: str | None = None
+    wing: str | None = None
+    location_description: str | None = None
 
 
 class LocationResponse(BaseModel):

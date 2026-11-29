@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Appointment, Department, Doctor, Patient, QueueEntry
+from app.models import Appointment, AppointmentSlot, Department, Doctor, Patient, QueueEntry
 
 ESTIMATED_MINUTES_PER_PATIENT = 10
 ACTIVE_QUEUE_STATUSES = ("waiting", "called", "serving")
@@ -105,7 +105,13 @@ def get_queue_status_for_token(
     queue_date: date | None = None,
 ) -> dict[str, object] | None:
     stmt = (
-        select(QueueEntry, Doctor.display_name, Department.name, Appointment.starts_at)
+        select(
+            QueueEntry,
+            Doctor.display_name,
+            Doctor.specialty,
+            Department.name,
+            Appointment.starts_at,
+        )
         .join(
             Doctor,
             (Doctor.hospital_id == QueueEntry.hospital_id)
@@ -132,7 +138,7 @@ def get_queue_status_for_token(
     row = db.execute(stmt.order_by(QueueEntry.created_at.desc()).limit(1)).one_or_none()
     if row is None:
         return None
-    entry, doctor_name, department_name, starts_at = row
+    entry, doctor_name, doctor_specialty, department_name, starts_at = row
 
     current_serving = db.scalar(
         select(QueueEntry.token_number)
@@ -171,6 +177,7 @@ def get_queue_status_for_token(
         "patients_ahead": int(ahead),
         "estimated_wait_minutes": int(ahead) * ESTIMATED_MINUTES_PER_PATIENT,
         "doctor_name": doctor_name,
+        "doctor_specialty": doctor_specialty,
         "department_name": department_name,
         "starts_at": starts_at.isoformat() if starts_at else None,
     }
@@ -291,5 +298,31 @@ def update_queue_entry_status(
         entry.called_at = now
     if new_status in {"completed", "cancelled", "no_show"}:
         entry.completed_at = now
+
+    if entry.appointment_id is not None:
+        appointment = db.scalar(
+            select(Appointment).where(
+                Appointment.hospital_id == hospital_id,
+                Appointment.appointment_id == entry.appointment_id,
+            )
+        )
+        if appointment is not None:
+            if new_status in {"called", "serving"} and appointment.status == "scheduled":
+                appointment.status = "confirmed"
+            elif new_status == "completed":
+                appointment.status = "completed"
+            elif new_status == "no_show":
+                appointment.status = "no_show"
+            elif new_status == "cancelled" and appointment.status in {"scheduled", "confirmed"}:
+                appointment.status = "cancelled"
+                slot = db.scalar(
+                    select(AppointmentSlot).where(
+                        AppointmentSlot.hospital_id == hospital_id,
+                        AppointmentSlot.slot_id == appointment.slot_id,
+                    )
+                )
+                if slot is not None and slot.status == "booked":
+                    slot.status = "available"
+
     db.flush()
     return entry

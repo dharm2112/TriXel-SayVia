@@ -110,7 +110,7 @@ def test_postgres_migrations_seed_directory_and_staff_access(postgres_client) ->
 
     assert hospital_response.status_code == 200
     assert departments_response.status_code == 200
-    assert len(departments_response.json()) == 3
+    assert len(departments_response.json()) == 9
     assert login_response.status_code == 200
     assert dashboard_response.status_code == 200
     assert dashboard_response.json()["role"] == "hospital_admin"

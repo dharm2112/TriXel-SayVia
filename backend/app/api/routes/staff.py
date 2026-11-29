@@ -1,5 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select, update
@@ -10,7 +11,18 @@ from app.auth.permissions import ROLE_PERMISSIONS, StaffRole
 from app.auth.sessions import DEVELOPMENT_ISSUER
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import Hospital, HospitalMembership, StaffSession, StaffUser
+from app.models import (
+    Appointment,
+    AppointmentSlot,
+    Department,
+    Doctor,
+    Hospital,
+    HospitalMembership,
+    Patient,
+    QueueEntry,
+    StaffSession,
+    StaffUser,
+)
 from app.schemas import (
     StaffDashboardResponse,
     StaffMembershipCreate,
@@ -428,3 +440,146 @@ def update_user_status(
         },
     )
     return {"is_active": user.is_active}
+
+
+@router.get("/metrics")
+def get_admin_metrics(
+    context: StaffContext = Depends(require_permission("staff:access")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Return live PostgreSQL-backed operational metrics for the hospital."""
+    hospital_id = context.hospital.hospital_id
+    tz = ZoneInfo(context.hospital.timezone)
+    today_local = datetime.now(timezone.utc).astimezone(tz).date()
+    today_start = datetime.combine(today_local, time.min, tzinfo=tz).astimezone(timezone.utc)
+    today_end = today_start + timedelta(days=1)
+
+    total_doctors = (
+        db.scalar(
+            select(func.count())
+            .select_from(Doctor)
+            .where(Doctor.hospital_id == hospital_id, Doctor.is_active.is_(True))
+        )
+        or 0
+    )
+    total_patients = (
+        db.scalar(
+            select(func.count())
+            .select_from(Patient)
+            .where(Patient.hospital_id == hospital_id)
+        )
+        or 0
+    )
+    total_appointments = (
+        db.scalar(
+            select(func.count())
+            .select_from(Appointment)
+            .where(Appointment.hospital_id == hospital_id)
+        )
+        or 0
+    )
+    today_bookings = (
+        db.scalar(
+            select(func.count())
+            .select_from(Appointment)
+            .where(
+                Appointment.hospital_id == hospital_id,
+                Appointment.starts_at >= today_start,
+                Appointment.starts_at < today_end,
+            )
+        )
+        or 0
+    )
+    available_slots = (
+        db.scalar(
+            select(func.count())
+            .select_from(AppointmentSlot)
+            .where(
+                AppointmentSlot.hospital_id == hospital_id,
+                AppointmentSlot.status == "available",
+                AppointmentSlot.starts_at >= datetime.now(timezone.utc),
+            )
+        )
+        or 0
+    )
+    booked_slots = (
+        db.scalar(
+            select(func.count())
+            .select_from(AppointmentSlot)
+            .where(
+                AppointmentSlot.hospital_id == hospital_id,
+                AppointmentSlot.status == "booked",
+            )
+        )
+        or 0
+    )
+    waiting_patients = (
+        db.scalar(
+            select(func.count())
+            .select_from(QueueEntry)
+            .where(
+                QueueEntry.hospital_id == hospital_id,
+                QueueEntry.queue_date == today_local,
+                QueueEntry.status == "waiting",
+            )
+        )
+        or 0
+    )
+    completed_appointments = (
+        db.scalar(
+            select(func.count())
+            .select_from(Appointment)
+            .where(
+                Appointment.hospital_id == hospital_id,
+                Appointment.status == "completed",
+            )
+        )
+        or 0
+    )
+    cancelled_appointments = (
+        db.scalar(
+            select(func.count())
+            .select_from(Appointment)
+            .where(
+                Appointment.hospital_id == hospital_id,
+                Appointment.status == "cancelled",
+            )
+        )
+        or 0
+    )
+
+    dept_rows = db.execute(
+        select(Department.name, func.count(Appointment.appointment_id))
+        .select_from(Department)
+        .outerjoin(
+            Doctor,
+            (Doctor.hospital_id == Department.hospital_id)
+            & (Doctor.department_id == Department.department_id),
+        )
+        .outerjoin(
+            Appointment,
+            (Appointment.hospital_id == Doctor.hospital_id)
+            & (Appointment.doctor_id == Doctor.doctor_id),
+        )
+        .where(
+            Department.hospital_id == hospital_id,
+            Department.is_active.is_(True),
+        )
+        .group_by(Department.department_id, Department.name)
+        .order_by(func.count(Appointment.appointment_id).desc(), Department.name.asc())
+    ).all()
+
+    return {
+        "total_doctors": int(total_doctors),
+        "total_patients": int(total_patients),
+        "total_appointments": int(total_appointments),
+        "today_bookings": int(today_bookings),
+        "available_slots": int(available_slots),
+        "booked_slots": int(booked_slots),
+        "waiting_patients": int(waiting_patients),
+        "completed_appointments": int(completed_appointments),
+        "cancelled_appointments": int(cancelled_appointments),
+        "department_loads": [
+            {"department_name": name, "count": int(cnt)} for name, cnt in dept_rows
+        ],
+    }

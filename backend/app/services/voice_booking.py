@@ -85,11 +85,11 @@ _CONFIRM_TRIGGERS = (
 
 _SYMPTOM_DEPT_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
     (
-        ("heart", "cardio", "bp", "blood pressure", "palpitation", "દિલ", "હૃદય", "दिल", "हृदय"),
+        ("heart", "cardio", "bp", "blood pressure", "palpitation", "chest discomfort", "દિલ", "હૃદય", "છાતી", "दिल", "हृदय", "सीने"),
         "Cardiology",
     ),
     (
-        ("bone", "joint", "knee", "back", "fracture", "ortho", "હાડકા", "સાંધા", "हड्डी", "जोड़"),
+        ("bone", "joint", "knee", "back", "fracture", "ortho", "હાડકા", "સાંધા", "ઘૂંટણ", "કમર", "हड्डी", "जोड़", "घुटने", "कमर"),
         "Orthopedics",
     ),
     (
@@ -97,8 +97,24 @@ _SYMPTOM_DEPT_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
         "Pediatrics",
     ),
     (
-        ("skin", "rash", "itch", "derma", "ચામડી", "ત્વચા", "त्वचा", "खुजली"),
+        ("skin", "rash", "itch", "derma", "allergy", "ચામડી", "ત્વચા", "ખંજવાળ", "त्वचा", "खुजली", "दाने"),
         "Dermatology",
+    ),
+    (
+        ("headache", "migraine", "dizzy", "dizziness", "nerve", "neuro", "માથું", "ચક્કર", "सिरदर्द", "चक्कर", "नस"),
+        "Neurology",
+    ),
+    (
+        ("ear", "nose", "throat", "ent", "sinus", "tonsil", "કાન", "નાક", "ગળું", "कान", "नाक", "गला"),
+        "ENT",
+    ),
+    (
+        ("stomach", "digest", "digestion", "acidity", "gas", "abdomen", "gastro", "પેટ", "પાચન", "એસિડિટી", "पेट", "पाचन", "एसिडिटी"),
+        "Gastroenterology",
+    ),
+    (
+        ("fever", "weakness", "cold", "cough", "flu", "general", "તાવ", "નબળાઈ", "શરદી", "ઉધરસ", "बुखार", "कमजोरी", "सर्दी", "खांसी"),
+        "General Medicine",
     ),
 )
 

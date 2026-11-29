@@ -139,6 +139,13 @@ export function DoctorDirectoryView({
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>{doc.specialty}</span>
                   </p>
+                  {doc.room_number && (
+                    <p className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg inline-block">
+                      {doc.room_number}
+                      {doc.floor_number ? ` · ${doc.floor_number}` : ""}
+                      {doc.wing ? ` · ${doc.wing}` : ""}
+                    </p>
+                  )}
                   <p className="text-sm text-slate-600 leading-relaxed line-clamp-3">
                     {doc.profile_summary}
                   </p>

@@ -312,7 +312,11 @@ def respond_to_turn(
         ),
     )
     if department_intent and not navigation_intent:
-        matching = [item for item in departments if _normalize(item.name) in query]
+        matching = [
+            item
+            for item in departments
+            if re.search(rf"\b{re.escape(_normalize(item.name))}\b", query)
+        ]
         results = matching or departments
         if not results:
             return _reply(

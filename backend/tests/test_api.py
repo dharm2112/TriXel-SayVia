@@ -59,7 +59,7 @@ def test_seed_is_idempotent_with_session(db_session: Session) -> None:
 
     assert len(hospitals) == 1
     assert hospitals[0].hospital_id == UUID(str(DEFAULT_HOSPITAL_ID))
-    assert len(db_session.scalars(select(Department)).all()) == 3
+    assert len(db_session.scalars(select(Department)).all()) == 9
 
 
 def test_directory_endpoints_return_only_configured_fictional_data(
@@ -73,14 +73,20 @@ def test_directory_endpoints_return_only_configured_fictional_data(
     locations = client.get("/api/v1/navigation/locations")
 
     assert departments.status_code == 200
-    assert [item["name"] for item in departments.json()] == [
+    assert {item["name"] for item in departments.json()} == {
         "Cardiology",
+        "Dermatology",
+        "ENT",
+        "Gastroenterology",
         "General Medicine",
         "Laboratory",
-    ]
+        "Neurology",
+        "Orthopedics",
+        "Pediatrics",
+    }
     assert doctors.status_code == 200
-    assert len(doctors.json()) == 1
-    assert doctors.json()[0]["display_name"] == "Dr. Mira Example"
+    assert len(doctors.json()) >= 1
+    assert "Dr. Mira Example" in [doc["display_name"] for doc in doctors.json()]
     assert "availability" not in doctors.json()[0]
     assert locations.status_code == 200
     assert len(locations.json()) == len(DEMO_LOCATIONS)

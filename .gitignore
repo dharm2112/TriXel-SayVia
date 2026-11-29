@@ -1,3 +1,5 @@
 .neon
 node_modules/
 .env
+.agents/
+skills-lock.json

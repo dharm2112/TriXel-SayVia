@@ -17,6 +17,11 @@ const DoctorSchema = z
     display_name: z.string().min(1),
     specialty: z.string().min(1),
     profile_summary: z.string().min(1),
+    room_number: z.string().nullable().optional(),
+    floor_number: z.string().nullable().optional(),
+    building_name: z.string().nullable().optional(),
+    wing: z.string().nullable().optional(),
+    location_description: z.string().nullable().optional(),
   })
   .strict();
 

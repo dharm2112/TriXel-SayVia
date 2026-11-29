@@ -10,6 +10,7 @@ export interface PublicQueueStatus {
   patients_ahead: number;
   estimated_wait_minutes: number;
   doctor_name: string;
+  doctor_specialty?: string;
   department_name: string;
   starts_at: string | null;
 }
@@ -28,6 +29,7 @@ export interface StaffQueueEntry {
   patient_name: string;
   doctor_id: string;
   doctor_name: string;
+  doctor_specialty?: string;
   department_name: string;
   queue_date: string;
   token_number: string;
