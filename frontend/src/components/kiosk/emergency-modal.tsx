@@ -74,7 +74,7 @@ export function EmergencyModal({ isOpen, onClose, language }: EmergencyModalProp
           <div className="grid gap-4 sm:grid-cols-2">
             <a
               href="tel:112"
-              className="flex items-center justify-center gap-3 p-5 rounded-2xl bg-rose-700 text-white font-black text-xl shadow-lg hover:bg-rose-800 active:scale-[0.98] transition-all min-h-[72px]"
+              className="flex items-center justify-center gap-3 p-5 rounded-2xl bg-rose-700 text-white font-black text-xl shadow-lg hover:bg-rose-800 active:scale-[0.98] vc-pressable min-h-[72px]"
             >
               <Phone className="w-6 h-6 animate-bounce" />
               <span>{t.emergencyCall}</span>

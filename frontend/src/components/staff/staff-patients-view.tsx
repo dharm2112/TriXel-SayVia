@@ -211,7 +211,7 @@ export function StaffPatientsView() {
             setDuplicateWarning(null);
             setIsRegisterOpen(true);
           }}
-          className="px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs transition-all flex items-center gap-2"
+          className="px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs vc-pressable flex items-center gap-2"
         >
           <span>+</span>
           <span>Register New Patient</span>

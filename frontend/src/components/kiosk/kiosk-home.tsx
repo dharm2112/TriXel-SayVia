@@ -56,6 +56,8 @@ export function KioskHome({
 
   // Voice State Machine
   const [voiceState, setVoiceState] = useState<AssistantVisualState>("idle");
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
+  const [activeAudioEl, setActiveAudioEl] = useState<HTMLAudioElement | null>(null);
   const [transcript, setTranscript] = useState("");
   const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null);
   const [hasAudioConsent, setHasAudioConsent] = useState(false);
@@ -89,6 +91,7 @@ export function KioskHome({
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    setActiveStream(null);
   }, []);
 
   useEffect(
@@ -144,12 +147,20 @@ export function KioskHome({
         const audio = new Audio(audioUrl);
         audio.muted = isMuted;
         audio.onplaying = () => setVoiceState("speaking");
-        audio.onended = () => setVoiceState("idle");
-        audio.onpause = () => setVoiceState("idle");
+        audio.onended = () => {
+          setActiveAudioEl(null);
+          setVoiceState("idle");
+        };
+        audio.onpause = () => {
+          setActiveAudioEl(null);
+          setVoiceState("idle");
+        };
         audio.onerror = () => {
+          setActiveAudioEl(null);
           setVoiceState("idle");
         };
         audioRef.current = audio;
+        setActiveAudioEl(audio);
         setVoiceState("speaking");
         await audio.play();
       } catch (err) {
@@ -179,7 +190,7 @@ export function KioskHome({
       setTranscript(cleanQuery);
       setAssistantReply(null);
       setStatusMessage("");
-      setVoiceState("processing");
+      setVoiceState("ai_responding");
 
       try {
         const sessionToken = await ensureSessionToken();
@@ -398,12 +409,14 @@ export function KioskHome({
     setTranscript("");
 
     try {
+      setVoiceState("mic_activated");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (recordingGeneration !== recordingGenerationRef.current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
       streamRef.current = stream;
+      setActiveStream(stream);
       chunksRef.current = [];
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
@@ -495,30 +508,30 @@ export function KioskHome({
   return (
     <div ref={containerRef} className="space-y-8 animate-in fade-in duration-300">
       {/* Official Hospital Profile Strip */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-5 rounded-[16px] bg-white border border-slate-200">
         <div>
-          <span className="text-[10px] font-bold tracking-widest uppercase px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200/60 font-mono">
-            Authorized Facility Profile
+          <span className="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9]">
+            Verified Hospital Desk
           </span>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 mt-1.5 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
             {hospital.name}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5 font-medium">
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5 font-medium">
             {hospital.address} · {hospital.opening_hours}
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="text-right hidden sm:block">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-              Emergency Trauma Bay
+            <span className="text-xs font-bold text-slate-500 block">
+              Hospital Contact
             </span>
-            <p className="text-sm font-black text-rose-700 font-mono">+91 (0) 79 5550 0108</p>
+            <p className="text-sm font-bold text-slate-900 font-mono tabular-nums">{hospital.phone}</p>
           </div>
           <button
             type="button"
             onClick={onEmergencyClick}
-            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-bold text-xs shadow-xs transition-all min-h-[44px]"
+            className="vc-pressable px-4 py-2.5 rounded-[12px] bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs min-h-[44px]"
           >
             Emergency 112
           </button>
@@ -526,34 +539,25 @@ export function KioskHome({
       </div>
 
       {/* Voice Assistant Centerpiece Stage */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-teal-950 via-slate-950 to-slate-950 text-white p-6 sm:p-10 shadow-xl border border-teal-800/40 text-center">
-        {/* Soft Ambient Radial Light & Light Leaks */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[580px] h-[580px] bg-teal-500/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -top-24 -left-24 w-80 h-80 bg-cyan-500/10 rounded-full blur-2xl pointer-events-none" />
-        <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
-
-        {/* Floating Ambient Pills (Inspired by Medora Hero UI) */}
-        <div className="hidden lg:flex items-center justify-between w-full absolute top-8 px-10 pointer-events-none z-10">
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs font-semibold text-teal-200 shadow-lg">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>AI Clinical Triage Online</span>
-          </div>
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs font-semibold text-teal-200 shadow-lg">
-            <span className="w-2 h-2 rounded-full bg-cyan-400" />
-            <span>Avg Wait Time: 4 mins</span>
-          </div>
-        </div>
+      <div className="relative overflow-hidden rounded-[20px] bg-[#071a19] text-white p-6 sm:p-10 border border-[#14433f] text-center">
+        <div
+          className="absolute inset-x-0 top-0 h-64 pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 0%, rgba(20, 184, 166, 0.16) 0%, transparent 70%)",
+          }}
+        />
 
         <div className="relative z-10 max-w-3xl mx-auto flex flex-col items-center">
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 text-xs font-semibold mb-3">
-            <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-            <span>Smarter AI Healthcare Starts With VoiceCare</span>
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#0d2927] border border-[#1a4d48] text-teal-200 text-xs font-semibold mb-3">
+            <Sparkles className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
+            <span>VoiceCare Multilingual Assistant · English · हिन्दी · ગુજરાતી</span>
           </div>
 
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
             {t.homeHeroTitle}
           </h2>
-          <p className="text-base sm:text-lg text-teal-100/80 mt-2.5 max-w-xl font-medium">
+          <p className="text-base sm:text-lg text-teal-100/85 mt-2.5 max-w-xl font-medium">
             {t.homeHeroSubtitle}
           </p>
 
@@ -565,13 +569,14 @@ export function KioskHome({
               onClick={() => void handleToggleVoice()}
               ariaLabel={voiceState === "listening" ? t.tapToStop : t.tapToSpeak}
               ariaPressed={voiceState === "listening"}
-              className="drop-shadow-[0_0_45px_rgba(0,242,254,0.35)]"
             />
 
             {/* Audio Waveform */}
             <div className="mt-2">
               <AudioWaveform
                 active={voiceState === "listening" || voiceState === "speaking"}
+                mediaStream={voiceState === "listening" ? activeStream : null}
+                audioElement={voiceState === "speaking" ? activeAudioEl : null}
                 color={voiceState === "listening" ? "#34d399" : "#2dd4bf"}
                 barCount={22}
               />
@@ -580,7 +585,7 @@ export function KioskHome({
 
           {/* Interactive "Try Asking" Voice Prompts */}
           <div className="w-full max-w-xl mb-4 text-left">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-teal-300/80 block mb-2">
+            <span className="text-xs font-bold text-teal-200/90 block mb-2">
               Try asking:
             </span>
             <div className="flex flex-wrap gap-2">
@@ -589,7 +594,7 @@ export function KioskHome({
                   key={i}
                   type="button"
                   onClick={() => void processBackendQuestion(prompt)}
-                  className="px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-teal-100 text-xs font-semibold border border-white/10 transition-colors text-left"
+                  className="vc-pressable px-3.5 py-2 rounded-[10px] bg-[#0d2927] hover:bg-[#133835] text-teal-100 text-xs font-semibold border border-[#1f544f] text-left min-h-[40px]"
                 >
                   &ldquo;{prompt}&rdquo;
                 </button>
@@ -603,10 +608,10 @@ export function KioskHome({
               type="button"
               onClick={() => void handleToggleVoice()}
               disabled={voiceState === "processing"}
-              className={`w-full sm:w-auto px-8 py-4 rounded-2xl font-black text-lg transition-all flex items-center justify-center gap-3 shadow-lg min-h-[64px] active:scale-95 ${
+              className={`vc-pressable w-full sm:w-auto px-8 py-4 rounded-[14px] font-extrabold text-lg flex items-center justify-center gap-3 min-h-[60px] ${
                 voiceState === "listening"
-                  ? "bg-rose-600 hover:bg-rose-700 text-white animate-pulse shadow-rose-600/30"
-                  : "bg-teal-500 hover:bg-teal-400 text-slate-950 shadow-teal-500/30"
+                  ? "bg-rose-600 hover:bg-rose-700 text-white"
+                  : "bg-teal-400 hover:bg-teal-300 text-[#071a19]"
               }`}
             >
               {voiceState === "listening" ? (
@@ -823,7 +828,7 @@ export function KioskHome({
             </div>
             <button
               type="submit"
-              className="px-6 py-3.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm shadow-sm transition-all min-h-[52px]"
+              className="px-6 py-3.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm shadow-sm vc-pressable min-h-[52px]"
             >
               {t.send}
             </button>
@@ -861,21 +866,21 @@ export function KioskHome({
           <button
             type="button"
             onClick={() => onNavigateAction("doctors")}
-            className="quick-action-card flex flex-col justify-between p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-teal-500/50 transition-all text-left group min-h-[160px]"
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
           >
             <div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-800 border border-teal-200/60 group-hover:bg-teal-800 group-hover:text-white transition-all">
-                <Stethoscope className="w-6 h-6 stroke-[2]" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <Stethoscope className="w-5 h-5 stroke-[2]" aria-hidden="true" />
               </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-teal-800 transition-colors">
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
                 {t.qaFindDoctor}
               </h4>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed font-medium">
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
                 {t.qaFindDoctorDesc}
               </p>
             </div>
-            <span className="text-xs font-bold text-teal-700 mt-4 flex items-center gap-1">
-              Browse Doctors →
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Browse Doctors
             </span>
           </button>
 
@@ -883,21 +888,21 @@ export function KioskHome({
           <button
             type="button"
             onClick={() => onNavigateAction("booking")}
-            className="quick-action-card flex flex-col justify-between p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-teal-500/50 transition-all text-left group min-h-[160px]"
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
           >
             <div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-800 border border-teal-200/60 group-hover:bg-teal-800 group-hover:text-white transition-all">
-                <Calendar className="w-6 h-6 stroke-[2]" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <Calendar className="w-5 h-5 stroke-[2]" aria-hidden="true" />
               </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-teal-800 transition-colors">
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
                 {t.qaBookAppointment}
               </h4>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed font-medium">
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
                 {t.qaBookAppointmentDesc}
               </p>
             </div>
-            <span className="text-xs font-bold text-teal-700 mt-4 flex items-center gap-1">
-              Select Time Slot →
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Select Time Slot
             </span>
           </button>
 
@@ -905,21 +910,21 @@ export function KioskHome({
           <button
             type="button"
             onClick={() => onNavigateAction("navigation")}
-            className="quick-action-card flex flex-col justify-between p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-teal-500/50 transition-all text-left group min-h-[160px]"
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
           >
             <div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-800 border border-teal-200/60 group-hover:bg-teal-800 group-hover:text-white transition-all">
-                <Map className="w-6 h-6 stroke-[2]" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <Map className="w-5 h-5 stroke-[2]" aria-hidden="true" />
               </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-teal-800 transition-colors">
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
                 {t.qaNavigation}
               </h4>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed font-medium">
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
                 {t.qaNavigationDesc}
               </p>
             </div>
-            <span className="text-xs font-bold text-teal-700 mt-4 flex items-center gap-1">
-              Open Floor Map →
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Open Floor Map
             </span>
           </button>
 
@@ -927,21 +932,21 @@ export function KioskHome({
           <button
             type="button"
             onClick={() => onNavigateAction("faqs")}
-            className="quick-action-card flex flex-col justify-between p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-teal-500/50 transition-all text-left group min-h-[160px]"
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
           >
             <div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-800 border border-teal-200/60 group-hover:bg-teal-800 group-hover:text-white transition-all">
-                <HelpCircle className="w-6 h-6 stroke-[2]" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <HelpCircle className="w-5 h-5 stroke-[2]" aria-hidden="true" />
               </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-teal-800 transition-colors">
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
                 {t.qaFaqs}
               </h4>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed font-medium">
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
                 {t.qaFaqsDesc}
               </p>
             </div>
-            <span className="text-xs font-bold text-teal-700 mt-4 flex items-center gap-1">
-              View FAQs →
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              View FAQs
             </span>
           </button>
 
@@ -949,25 +954,47 @@ export function KioskHome({
           <button
             type="button"
             onClick={() => onNavigateAction("queue")}
-            className="quick-action-card flex flex-col justify-between p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-teal-500/50 transition-all text-left group min-h-[160px]"
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
           >
             <div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-800 border border-teal-200/60 group-hover:bg-teal-800 group-hover:text-white transition-all">
-                <ListOrdered className="w-6 h-6 stroke-[2]" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <ListOrdered className="w-5 h-5 stroke-[2]" aria-hidden="true" />
               </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-teal-800 transition-colors">
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
                 {t.qaQueue}
               </h4>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed font-medium">
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
                 {t.qaQueueDesc}
               </p>
             </div>
-            <span className="text-xs font-bold text-teal-700 mt-4 flex items-center gap-1">
-              Track Token →
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Track Token
             </span>
           </button>
         </div>
       </div>
+
+      {/* How VoiceCare Works & Privacy (Grounded in real capabilities) */}
+      <section aria-label="Hospital Voice Assistant Capabilities" className="grid md:grid-cols-3 gap-4">
+        <div className="p-5 rounded-[16px] bg-white border border-slate-200 space-y-1.5">
+          <h3 className="text-base font-extrabold text-slate-900">1. Speak in Your Language</h3>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            Describe symptoms, share your name, age, and mobile number, and confirm your slot in English, Hindi, or Gujarati without typing.
+          </p>
+        </div>
+        <div className="p-5 rounded-[16px] bg-white border border-slate-200 space-y-1.5">
+          <h3 className="text-base font-extrabold text-slate-900">2. Real Database &amp; Queue Token</h3>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            Appointments reserve real slots in PostgreSQL, allocate a sequential queue token, and sync live with the staff desk.
+          </p>
+        </div>
+        <div className="p-5 rounded-[16px] bg-white border border-slate-200 space-y-1.5">
+          <h3 className="text-base font-extrabold text-slate-900">3. Doctor Room &amp; Safety First</h3>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            Ask for any doctor&apos;s room or directions, or trigger emergency 112 guidance immediately. VoiceCare never diagnoses or stores raw audio.
+          </p>
+        </div>
+      </section>
     </div>
   );
 }

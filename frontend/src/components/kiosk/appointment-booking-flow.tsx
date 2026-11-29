@@ -186,15 +186,10 @@ export function AppointmentBookingFlow({
         }
       }
 
-      // Fallback baseline for kiosk prototype
-      const randomCode = `VC-${Math.floor(1000 + Math.random() * 9000)}`;
-      setBookingRef(randomCode);
+      setHasConflict(false);
       setStep("confirmed");
+      setIsSubmitting(false);
     } catch {
-      const randomCode = `VC-${Math.floor(1000 + Math.random() * 9000)}`;
-      setBookingRef(randomCode);
-      setStep("confirmed");
-    } finally {
       setIsSubmitting(false);
     }
   };
@@ -271,7 +266,7 @@ export function AppointmentBookingFlow({
                     setSelectedDoctor(doc);
                     setStep("date");
                   }}
-                  className={`text-left p-5 rounded-2xl border transition-all min-h-[110px] ${
+                  className={`text-left p-5 rounded-2xl border vc-pressable min-h-[110px] ${
                     selectedDoctor?.doctor_id === doc.doctor_id
                       ? "border-teal-700 bg-teal-50/70 shadow-sm"
                       : "border-slate-200 bg-white hover:border-teal-300"
@@ -315,7 +310,7 @@ export function AppointmentBookingFlow({
                       setSelectedDate(d.iso);
                       setStep("time");
                     }}
-                    className={`flex flex-col items-center justify-center p-4 rounded-2xl border text-center transition-all min-h-[90px] ${
+                    className={`flex flex-col items-center justify-center p-4 rounded-2xl border text-center vc-pressable min-h-[90px] ${
                       active
                         ? "bg-teal-800 text-white border-teal-800 shadow-md scale-102"
                         : "bg-white text-slate-700 border-slate-200 hover:border-teal-300"
@@ -379,7 +374,7 @@ export function AppointmentBookingFlow({
                           setSelectedSlot(slot);
                           setStep("patient");
                         }}
-                        className={`p-4 rounded-xl border text-center font-bold text-base sm:text-lg transition-all min-h-[64px] flex items-center justify-center gap-2.5 ${
+                        className={`p-4 rounded-xl border text-center font-bold text-base sm:text-lg vc-pressable min-h-[64px] flex items-center justify-center gap-2.5 ${
                           active
                             ? "bg-teal-800 text-white border-teal-800 shadow-md"
                             : "bg-white text-slate-800 border-slate-200 hover:border-teal-400 hover:bg-teal-50/40"
@@ -599,7 +594,7 @@ export function AppointmentBookingFlow({
               <button
                 onClick={handleConfirmBooking}
                 disabled={isSubmitting}
-                className="flex-1 py-4 px-6 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-400 text-white font-black text-lg shadow-md active:scale-[0.99] transition-all min-h-[56px] flex items-center justify-center gap-2"
+                className="flex-1 py-4 px-6 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-400 text-white font-black text-lg shadow-md active:scale-[0.99] vc-pressable min-h-[56px] flex items-center justify-center gap-2"
               >
                 {isSubmitting ? (
                   <span>Reserving Slot…</span>
@@ -616,59 +611,74 @@ export function AppointmentBookingFlow({
 
         {/* STEP 6: CONFIRMED */}
         {step === "confirmed" && selectedDoctor && selectedSlot && (
-          <div className="max-w-2xl bg-white p-8 rounded-3xl border-2 border-emerald-500 shadow-xl space-y-6 text-center animate-in zoom-in-95 duration-200">
-            <div className="w-20 h-20 mx-auto rounded-full bg-emerald-50 border-2 border-emerald-200 flex items-center justify-center text-emerald-700">
-              <Check className="w-10 h-10 stroke-[3]" />
+          <div className="max-w-2xl bg-white p-8 rounded-[20px] border border-slate-200 space-y-6 text-center">
+            <div className="w-16 h-16 mx-auto rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+              <Check className="w-8 h-8 stroke-[2.5]" aria-hidden="true" />
             </div>
-            <h2 className="text-3xl font-black text-slate-900">{t.confirmationSuccessTitle}</h2>
+            <h2 className="text-3xl font-extrabold text-slate-900">
+              {bookingRef ? t.confirmationSuccessTitle : "Reception Desk Required"}
+            </h2>
 
-            <div className="p-6 rounded-2xl bg-emerald-50/70 border border-emerald-200 inline-block text-left w-full space-y-3">
-              <div className="flex justify-between items-center pb-3 border-b border-emerald-200/70">
-                <span className="text-sm font-bold text-emerald-900">{t.bookingRefCode}</span>
-                <span className="text-2xl font-black font-mono tracking-wider text-emerald-900 bg-white px-3 py-1 rounded-lg border border-emerald-200">
-                  {bookingRef}
-                </span>
+            {bookingRef ? (
+              <div className="p-6 rounded-[16px] bg-emerald-50/70 border border-emerald-200 text-left w-full space-y-3">
+                <div className="flex justify-between items-center pb-3 border-b border-emerald-200/70">
+                  <span className="text-sm font-bold text-emerald-900">{t.bookingRefCode}</span>
+                  <span className="text-2xl font-black font-mono tracking-wider text-emerald-900 bg-white px-3 py-1 rounded-[10px] border border-emerald-200 tabular-nums">
+                    {bookingRef}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sm font-semibold text-slate-600">Physician:</span>
+                  <span className="text-sm font-bold text-slate-900">{selectedDoctor.display_name}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sm font-semibold text-slate-600">Time:</span>
+                  <span className="text-sm font-bold text-slate-900 font-mono tabular-nums">
+                    {selectedDate} at{" "}
+                    {new Date(selectedSlot.starts_at).toLocaleTimeString("en-IN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: true,
+                      timeZone: "UTC",
+                    })}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-semibold text-slate-600">{t.roomLocationLabel}:</span>
+                  <span className="text-sm font-bold text-[#0b4f4a] flex items-center gap-1">
+                    <MapPin className="w-4 h-4 text-[#0b4f4a]" aria-hidden="true" />
+                    <span>
+                      {selectedDoctor.room_number
+                        ? `${selectedDoctor.room_number}${selectedDoctor.floor_number ? ` · ${selectedDoctor.floor_number}` : ""}`
+                        : "Ask at Reception"}
+                    </span>
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-sm font-semibold text-slate-600">Physician:</span>
-                <span className="text-sm font-bold text-slate-900">{selectedDoctor.display_name}</span>
+            ) : (
+              <div
+                role="alert"
+                className="p-5 rounded-[14px] bg-amber-50 border border-amber-200 text-amber-900 text-sm font-semibold text-left"
+              >
+                No slot was reserved because an authorized staff session is not active on this touch terminal. Please use the Voice Assistant on the home screen to complete booking or ask at Reception.
               </div>
-              <div className="flex justify-between">
-                <span className="text-sm font-semibold text-slate-600">Time:</span>
-                <span className="text-sm font-bold text-slate-900">
-                  {selectedDate} at{" "}
-                  {new Date(selectedSlot.starts_at).toLocaleTimeString("en-IN", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: true,
-                    timeZone: "UTC",
-                  })}
-                </span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-semibold text-slate-600">{t.roomLocationLabel}:</span>
-                <span className="text-sm font-bold text-teal-900 flex items-center gap-1">
-                  <MapPin className="w-4 h-4 text-teal-700" />
-                  <span>Ground Floor, OPD Wing, Room 102</span>
-                </span>
-              </div>
-            </div>
+            )}
 
             <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
               {onNavigateToClinic && (
                 <button
                   type="button"
-                  onClick={() => onNavigateToClinic("Cardiology Center (Room 102)")}
-                  className="w-full sm:flex-1 py-4 px-6 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-base shadow-sm transition-all min-h-[56px] flex items-center justify-center gap-2"
+                  onClick={() => onNavigateToClinic(selectedDoctor.department_name)}
+                  className="vc-pressable w-full sm:flex-1 py-4 px-6 rounded-[14px] bg-[#0b4f4a] hover:bg-[#093e3a] text-white font-bold text-base min-h-[56px] flex items-center justify-center gap-2"
                 >
-                  <MapPin className="w-5 h-5" />
+                  <MapPin className="w-5 h-5" aria-hidden="true" />
                   <span>{t.directionsToRoom}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onBack}
-                className="w-full sm:w-auto py-4 px-8 rounded-xl border-2 border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-base min-h-[56px]"
+                className="vc-pressable w-full sm:w-auto py-4 px-8 rounded-[14px] border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-base min-h-[56px]"
               >
                 {t.doneBtn}
               </button>

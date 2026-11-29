@@ -162,7 +162,7 @@ export function StaffQueueView() {
             type="button"
             onClick={() => void handleCallNext()}
             disabled={waitingEntries.length === 0}
-            className="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm shadow-xs transition-all flex items-center gap-2"
+            className="vc-pressable px-5 py-2.5 rounded-[12px] bg-[#0b4f4a] hover:bg-[#093e3a] disabled:opacity-50 text-white font-bold text-sm flex items-center gap-2 min-h-[44px]"
           >
             <Megaphone className="w-4 h-4" />
             <span>Call Next Patient</span>

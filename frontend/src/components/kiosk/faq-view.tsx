@@ -82,7 +82,7 @@ export function FaqView({ language, onBack }: FaqViewProps) {
             <button
               key={faq.id}
               onClick={() => setActiveFaqId(faq.id)}
-              className={`px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all text-left min-h-[44px] ${
+              className={`px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold vc-pressable text-left min-h-[44px] ${
                 activeFaqId === faq.id
                   ? "bg-teal-800 text-white shadow-xs"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -101,7 +101,7 @@ export function FaqView({ language, onBack }: FaqViewProps) {
           return (
             <article
               key={faq.id}
-              className={`rounded-2xl border transition-all overflow-hidden ${
+              className={`rounded-2xl border vc-pressable overflow-hidden ${
                 isOpen
                   ? "bg-white border-teal-400/80 shadow-md ring-1 ring-teal-200"
                   : "bg-white border-slate-200/90 hover:border-slate-300 shadow-2xs"

@@ -181,7 +181,7 @@ export function NavigationMapView({
           <button
             type="button"
             onClick={handleReadAloud}
-            className={`flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm shadow-xs transition-all min-h-[50px] ${
+            className={`flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm shadow-xs vc-pressable min-h-[50px] ${
               isSpeakingRoute
                 ? "bg-amber-600 text-white animate-pulse"
                 : "bg-teal-700 hover:bg-teal-800 text-white"
@@ -355,7 +355,7 @@ export function NavigationMapView({
               <button
                 type="button"
                 onClick={() => setActiveFloor(0)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold vc-pressable flex items-center gap-1.5 ${
                   activeFloor === 0
                     ? "bg-teal-800 text-white shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -367,7 +367,7 @@ export function NavigationMapView({
               <button
                 type="button"
                 onClick={() => setActiveFloor(1)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold vc-pressable flex items-center gap-1.5 ${
                   activeFloor === 1
                     ? "bg-teal-800 text-white shadow-xs"
                     : "text-slate-600 hover:text-slate-900"

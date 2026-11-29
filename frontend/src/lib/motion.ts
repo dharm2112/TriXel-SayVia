@@ -5,55 +5,62 @@ export function isReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** Crisp, GPU-composited container entrance using exponential ease-out. */
 export function animatePageEntrance(target: HTMLElement | string): void {
   if (isReducedMotion() || typeof window === "undefined") return;
 
   gsap.fromTo(
     target,
-    { opacity: 0, y: 16 },
+    { opacity: 0, y: 10 },
     {
       opacity: 1,
       y: 0,
-      duration: 0.45,
-      ease: "power2.out",
-      clearProps: "all",
+      duration: 0.26,
+      ease: "expo.out",
+      clearProps: "transform,opacity",
     },
   );
 }
 
+/**
+ * Non-blocking choreographed stagger capped to the first 5 cards so users
+ * never wait through long cascades (total cascade < 200ms).
+ */
 export function animateStaggerCards(selector: string, parent?: HTMLElement): void {
   if (isReducedMotion() || typeof window === "undefined") return;
 
   const elements = parent ? parent.querySelectorAll(selector) : document.querySelectorAll(selector);
   if (!elements || elements.length === 0) return;
 
+  const capped = Array.from(elements).slice(0, 5);
   gsap.fromTo(
-    elements,
-    { opacity: 0, y: 20 },
+    capped,
+    { opacity: 0, y: 12 },
     {
       opacity: 1,
       y: 0,
-      duration: 0.4,
-      stagger: 0.06,
-      ease: "power2.out",
-      clearProps: "all",
+      duration: 0.24,
+      stagger: 0.035,
+      ease: "expo.out",
+      clearProps: "transform,opacity",
     },
   );
 }
 
+/** Button-triggered dialog entrance: scales from 0.96 (never 0) with zero bounce. */
 export function animateModalEntrance(modalElement: HTMLElement): void {
   if (isReducedMotion() || typeof window === "undefined") return;
 
   gsap.fromTo(
     modalElement,
-    { opacity: 0, scale: 0.94, y: 10 },
+    { opacity: 0, scale: 0.96, y: 6 },
     {
       opacity: 1,
       scale: 1,
       y: 0,
-      duration: 0.28,
-      ease: "back.out(1.4)",
-      clearProps: "all",
+      duration: 0.2,
+      ease: "power3.out",
+      clearProps: "transform,opacity",
     },
   );
 }

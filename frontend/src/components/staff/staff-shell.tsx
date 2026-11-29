@@ -134,7 +134,7 @@ export function StaffShell() {
             <button
               type="button"
               onClick={() => void loginDev()}
-              className="w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm transition-all shadow-md shadow-teal-900/30 flex items-center justify-center gap-2"
+              className="vc-pressable w-full py-3.5 px-4 rounded-[12px] bg-[#0b4f4a] hover:bg-[#093e3a] text-white font-bold text-sm flex items-center justify-center gap-2"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>Sign in with Development Account</span>
@@ -224,9 +224,9 @@ export function StaffShell() {
                     setActiveTab(item.key);
                     setSidebarOpen(false);
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all text-left ${
+                  className={`vc-pressable w-full flex items-center gap-3 px-4 py-3 rounded-[12px] text-sm font-bold text-left ${
                     active
-                      ? "bg-teal-700 text-white shadow-xs font-black"
+                      ? "bg-[#0b4f4a] text-white font-extrabold"
                       : "text-slate-400 hover:text-white hover:bg-slate-900"
                   }`}
                 >
@@ -251,11 +251,13 @@ export function StaffShell() {
               </span>
             </div>
             <button
+              type="button"
               onClick={() => void logoutUser()}
               title="Sign Out"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
+              aria-label="Sign Out"
+              className="vc-pressable p-2 rounded-[10px] text-slate-400 hover:text-rose-400 hover:bg-slate-800 min-h-[40px] min-w-[40px] inline-flex items-center justify-center"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -345,7 +347,7 @@ export function StaffShell() {
         </header>
 
         {/* Tab Content View */}
-        <main className="p-4 sm:p-6 lg:p-8 flex-1 overflow-y-auto">
+        <main id="staff-main-content" className="p-4 sm:p-6 lg:p-8 flex-1 overflow-y-auto">
           {activeTab === "overview" && (
             <StaffOverviewView onNavigateTab={(tab) => setActiveTab(tab as StaffTab)} />
           )}

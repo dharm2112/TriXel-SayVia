@@ -72,7 +72,7 @@ export function KioskInactivityModal({
               strokeDasharray="283"
               strokeDashoffset={strokeDashoffset}
               strokeLinecap="round"
-              className="transition-all duration-1000 ease-linear"
+              className="transition-[stroke-dashoffset] duration-1000 ease-linear"
             />
           </svg>
           <span className="absolute text-3xl font-black font-mono text-teal-900">
@@ -93,7 +93,7 @@ export function KioskInactivityModal({
             onStayActive();
           }}
           type="button"
-          className="w-full py-4 px-6 rounded-2xl bg-teal-800 hover:bg-teal-900 active:scale-[0.99] text-white font-black text-lg shadow-md transition-all min-h-[64px]"
+          className="w-full py-4 px-6 rounded-2xl bg-teal-800 hover:bg-teal-900 active:scale-[0.99] text-white font-black text-lg shadow-md vc-pressable min-h-[64px]"
         >
           {t.kioskStayActive}
         </button>

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { animatePageEntrance } from "@/lib/motion";
 import { useStaffWorkspace } from "@/app/staff/staff-workspace";
+import { BarChart, Card, EmptyState } from "@/components/ui";
 import { connectQueueWebSocket } from "@/lib/queue-api";
 import { type Appointment } from "@/lib/staff-contracts";
 
@@ -39,15 +40,6 @@ interface AdminMetrics {
 interface StaffOverviewViewProps {
   onNavigateTab: (tab: string) => void;
 }
-
-const DEPT_COLORS = [
-  "bg-teal-700",
-  "bg-blue-600",
-  "bg-emerald-600",
-  "bg-amber-600",
-  "bg-indigo-600",
-  "bg-rose-600",
-];
 
 export function StaffOverviewView({ onNavigateTab }: StaffOverviewViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -132,11 +124,10 @@ export function StaffOverviewView({ onNavigateTab }: StaffOverviewViewProps) {
 
   const rawLoads = metrics?.department_loads ?? [];
   const totalLoadCount = rawLoads.reduce((acc, item) => acc + item.count, 0) || 1;
-  const deptLoads = rawLoads.slice(0, 6).map((item, idx) => ({
+  const deptLoads = rawLoads.slice(0, 6).map((item) => ({
     name: item.department_name,
     count: item.count,
     pct: Math.round((item.count / totalLoadCount) * 100),
-    color: DEPT_COLORS[idx % DEPT_COLORS.length],
   }));
 
   return (
@@ -280,13 +271,14 @@ export function StaffOverviewView({ onNavigateTab }: StaffOverviewViewProps) {
 
           <div className="overflow-x-auto">
             {upcomingAppointments.length === 0 ? (
-              <p className="text-sm text-slate-500 py-8 text-center">
-                No appointments scheduled for today yet. New voice or staff bookings will appear here automatically.
-              </p>
+              <EmptyState
+                title="No appointments scheduled for today"
+                description="New voice or staff bookings will appear here automatically via live WebSocket sync."
+              />
             ) : (
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     <th className="py-2.5">Time</th>
                     <th className="py-2.5">Patient Name</th>
                     <th className="py-2.5">Doctor &amp; Specialty</th>
@@ -296,11 +288,11 @@ export function StaffOverviewView({ onNavigateTab }: StaffOverviewViewProps) {
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {upcomingAppointments.map((apt) => (
                     <tr key={apt.id} className="hover:bg-slate-50/70 transition-colors font-medium">
-                      <td className="py-3 font-mono font-bold text-slate-800">{apt.time}</td>
+                      <td className="py-3 font-mono font-bold text-slate-800 tabular-nums">{apt.time}</td>
                       <td className="py-3 text-slate-900 font-semibold">{apt.patient}</td>
                       <td className="py-3 text-slate-600">
                         <div>{apt.doctor}</div>
-                        <small className="text-xs text-slate-400">{apt.dept}</small>
+                        <small className="text-xs text-slate-500">{apt.dept}</small>
                       </td>
                       <td className="py-3">
                         <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-slate-100 text-slate-700">
@@ -316,56 +308,47 @@ export function StaffOverviewView({ onNavigateTab }: StaffOverviewViewProps) {
         </div>
 
         <div className="lg:col-span-4 space-y-6">
-          <div className="p-6 rounded-3xl bg-white border border-slate-200/80 shadow-2xs space-y-4">
-            <h3 className="text-base font-black text-slate-900 tracking-tight">
+          <Card>
+            <h3 className="text-base font-extrabold text-slate-900 tracking-tight mb-3">
               Department Consultation Load
             </h3>
-            <div className="space-y-3">
-              {deptLoads.length === 0 ? (
-                <p className="text-xs text-slate-500">No department data available yet.</p>
-              ) : (
-                deptLoads.map((d) => (
-                  <div key={d.name} className="space-y-1">
-                    <div className="flex justify-between text-xs font-bold">
-                      <span className="text-slate-700">{d.name}</span>
-                      <span className="text-slate-500 font-mono">
-                        {d.count} visits ({d.pct}%)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                      <div className={`h-full rounded-full ${d.color}`} style={{ width: `${d.pct}%` }} />
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+            <BarChart
+              data={deptLoads.map((d) => ({
+                label: d.name,
+                value: d.count,
+                hint: `${d.pct}% of total`,
+              }))}
+              ariaLabel="Department consultation load"
+              emptyTitle="No department activity yet"
+              emptyDescription="Department counts appear once appointments are recorded in PostgreSQL."
+            />
+          </Card>
 
-          <div className="p-6 rounded-3xl bg-slate-950 text-white shadow-md space-y-3 border border-slate-800">
+          <div className="p-6 rounded-[20px] bg-[#071a19] text-white space-y-3 border border-[#14433f]">
             <h3 className="text-base font-bold text-teal-100">Quick Clinical Actions</h3>
-            <p className="text-xs text-teal-200/70">
+            <p className="text-xs text-teal-200/80">
               Rapid reception commands for queue control, registration, and slot management
             </p>
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
                 onClick={() => onNavigateTab("queue")}
-                className="p-3 rounded-2xl bg-white/10 hover:bg-white/20 text-xs font-bold text-center border border-white/10 transition-colors flex items-center justify-center gap-1.5"
+                className="vc-pressable p-3 rounded-[12px] bg-[#0d2927] hover:bg-[#133835] text-xs font-bold text-center border border-[#1f544f] flex items-center justify-center gap-1.5"
               >
-                <PlusCircle className="w-3.5 h-3.5 text-teal-400" />
+                <PlusCircle className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
                 <span>Live Queue</span>
               </button>
               <button
                 onClick={() => onNavigateTab("patients")}
-                className="p-3 rounded-2xl bg-white/10 hover:bg-white/20 text-xs font-bold text-center border border-white/10 transition-colors flex items-center justify-center gap-1.5"
+                className="vc-pressable p-3 rounded-[12px] bg-[#0d2927] hover:bg-[#133835] text-xs font-bold text-center border border-[#1f544f] flex items-center justify-center gap-1.5"
               >
-                <UserPlus className="w-3.5 h-3.5 text-teal-400" />
+                <UserPlus className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
                 <span>Register Patient</span>
               </button>
               <button
                 onClick={() => onNavigateTab("appointments")}
-                className="p-3.5 rounded-2xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-black text-center transition-colors col-span-2 flex items-center justify-center gap-2"
+                className="vc-pressable p-3.5 rounded-[12px] bg-teal-400 hover:bg-teal-300 text-[#071a19] text-xs font-extrabold text-center col-span-2 flex items-center justify-center gap-2"
               >
-                <Calendar className="w-4 h-4 stroke-[2.5]" />
+                <Calendar className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
                 <span>Manage Appointments &amp; Doctors</span>
               </button>
             </div>

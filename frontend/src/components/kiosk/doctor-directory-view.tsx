@@ -80,7 +80,7 @@ export function DoctorDirectoryView({
       <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
         <button
           onClick={() => setSelectedDeptId("all")}
-          className={`px-4 py-2.5 rounded-full text-sm font-bold whitespace-nowrap transition-all min-h-[44px] ${
+          className={`px-4 py-2.5 rounded-full text-sm font-bold whitespace-nowrap vc-pressable min-h-[44px] ${
             selectedDeptId === "all"
               ? "bg-teal-800 text-white shadow-xs"
               : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -95,7 +95,7 @@ export function DoctorDirectoryView({
             <button
               key={dept.department_id}
               onClick={() => setSelectedDeptId(dept.department_id)}
-              className={`px-4 py-2.5 rounded-full text-sm font-bold whitespace-nowrap transition-all min-h-[44px] ${
+              className={`px-4 py-2.5 rounded-full text-sm font-bold whitespace-nowrap vc-pressable min-h-[44px] ${
                 active
                   ? "bg-teal-800 text-white shadow-xs"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -114,7 +114,7 @@ export function DoctorDirectoryView({
           return (
             <article
               key={doc.doctor_id}
-              className="doctor-card flex flex-col justify-between p-6 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-teal-400/40 transition-all relative overflow-hidden group"
+              className="doctor-card flex flex-col justify-between p-6 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] transition-colors duration-150 relative overflow-hidden group"
             >
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
@@ -156,7 +156,7 @@ export function DoctorDirectoryView({
               <button
                 type="button"
                 onClick={() => onSelectDoctorToBook(doc)}
-                className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.98] text-white font-bold text-base shadow-xs transition-all min-h-[52px]"
+                className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.98] text-white font-bold text-base shadow-xs vc-pressable min-h-[52px]"
               >
                 <Calendar className="w-4 h-4 stroke-[2.2]" />
                 <span>{t.bookWithDoctor}</span>

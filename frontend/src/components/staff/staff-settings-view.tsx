@@ -170,7 +170,7 @@ export function StaffSettingsView() {
         <button
           type="submit"
           disabled={saving}
-          className="px-6 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-bold text-sm shadow-xs transition-all"
+          className="px-6 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-bold text-sm shadow-xs vc-pressable"
         >
           {saving ? "Saving..." : "Save Hospital Settings"}
         </button>

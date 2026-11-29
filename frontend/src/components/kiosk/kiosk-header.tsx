@@ -42,44 +42,44 @@ export function KioskHeader({
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-2xs px-4 lg:px-8 py-3 transition-all">
+    <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 lg:px-8 py-3">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Brand Identity */}
         <button
           type="button"
-          className="flex items-center gap-3.5 cursor-pointer group select-none text-left bg-transparent border-0 p-0 rounded-xl"
+          className="vc-pressable flex items-center gap-3.5 cursor-pointer group select-none text-left bg-transparent border-0 p-0 rounded-[12px]"
           onClick={onHomeClick}
           aria-label="VoiceCare Home"
         >
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-800 text-white shadow-md shadow-teal-900/10 group-hover:bg-teal-900 transition-colors">
-            <Activity className="w-6 h-6 text-teal-200 stroke-[2.2]" aria-hidden="true" />
+          <span className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#0b4f4a] text-white group-hover:bg-[#093e3a]">
+            <Activity className="w-5 h-5 text-teal-200 stroke-[2.2]" aria-hidden="true" />
           </span>
           <span className="block">
             <span className="flex items-center gap-2">
-              <span className="text-xl font-black tracking-tight text-slate-900">
+              <span className="text-xl font-extrabold tracking-tight text-slate-900">
                 VoiceCare
               </span>
-              <span className="hidden sm:inline-block text-[10px] font-bold tracking-widest uppercase px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200/70 font-mono">
+              <span className="hidden sm:inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9]">
                 Patient Kiosk
               </span>
             </span>
-            <span className="block text-xs sm:text-sm font-semibold text-slate-500 line-clamp-1 max-w-[260px] sm:max-w-md">
+            <span className="block text-xs sm:text-sm font-semibold text-slate-600 line-clamp-1 max-w-[260px] sm:max-w-md">
               {hospitalName}
             </span>
           </span>
         </button>
 
-        {/* Center: Live Clock */}
-        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200/80 text-xs font-mono font-semibold text-slate-700">
-          <Clock className="w-3.5 h-3.5 text-teal-700" />
+        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-[#eef2f1] border border-slate-200 text-xs font-mono font-semibold text-slate-700 tabular-nums">
+          <Clock className="w-3.5 h-3.5 text-[#0b4f4a]" aria-hidden="true" />
           <span>{currentTime || "IST Live"}</span>
         </div>
 
-        {/* Right: Language Selector + Emergency + Staff */}
         <div className="flex items-center gap-2 sm:gap-3 ml-auto">
-          {/* Language Switcher */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200" role="group" aria-label={t.langSelector}>
-            <Globe className="w-4 h-4 text-slate-400 ml-1.5 mr-1 hidden sm:block" />
+          <div
+            className="flex items-center bg-[#eef2f1] p-1 rounded-[12px] border border-slate-200"
+            role="group"
+            aria-label={t.langSelector}
+          >
+            <Globe className="w-4 h-4 text-slate-500 ml-1.5 mr-1 hidden sm:block" aria-hidden="true" />
             {VOICE_LANGUAGES.map((item) => {
               const active = language === item.value;
               return (
@@ -88,9 +88,9 @@ export function KioskHeader({
                   type="button"
                   lang={item.value}
                   onClick={() => onLanguageChange(item.value)}
-                  className={`px-3 py-2 text-xs sm:text-sm font-bold rounded-lg transition-all min-h-[44px] ${
+                  className={`vc-pressable px-3 py-2 text-xs sm:text-sm font-bold rounded-[10px] min-h-[44px] ${
                     active
-                      ? "bg-white text-teal-900 shadow-xs border border-slate-200"
+                      ? "bg-white text-[#0b4f4a] border border-slate-200"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                   aria-pressed={active}
@@ -101,23 +101,21 @@ export function KioskHeader({
             })}
           </div>
 
-          {/* Emergency Action */}
           <button
             type="button"
             onClick={onEmergencyClick}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 text-white font-bold text-sm shadow-md shadow-rose-600/20 hover:bg-rose-700 active:scale-95 transition-all min-h-[48px]"
+            className="vc-pressable flex items-center gap-2 px-4 py-2.5 rounded-[12px] bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm min-h-[48px]"
           >
-            <ShieldAlert className="w-4 h-4 text-white stroke-[2.5] animate-pulse" />
+            <ShieldAlert className="w-4 h-4 text-white stroke-[2.5]" aria-hidden="true" />
             <span className="hidden sm:inline">{t.emergencyButton}</span>
           </button>
 
-          {/* Staff Login Link */}
           <Link
             href="/staff"
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-600 hover:text-teal-800 rounded-lg hover:bg-slate-100 transition-colors min-h-[44px]"
+            className="vc-pressable flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-[#0b4f4a] rounded-[10px] hover:bg-[#eef2f1] min-h-[44px]"
             title={t.staffPortalLink}
           >
-            <UserCheck className="w-4 h-4 text-slate-500" />
+            <UserCheck className="w-4 h-4 text-slate-500" aria-hidden="true" />
             <span className="hidden xl:inline">{t.staffPortalLink}</span>
           </Link>
         </div>

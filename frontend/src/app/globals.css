@@ -2,48 +2,109 @@
 
 @layer base {
   :root {
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Gujarati", "Noto Sans Devanagari", Oxygen, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
-    --color-teal-primary: #0f766e;
-    --color-teal-dark: #134e4a;
-    --color-teal-light: #f0fdfa;
+    --font-sans: var(--font-display, "Plus Jakarta Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Gujarati", "Noto Sans Devanagari", sans-serif;
+    --font-code: var(--font-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Surface & Brand Tokens */
+    --bg-canvas: #f5f7f6;
+    --bg-surface: #ffffff;
+    --bg-surface-subtle: #eef2f1;
+    --bg-voice-stage: #071a19;
+    --bg-voice-elevated: #0d2927;
+
+    --text-primary: #0f172a;
+    --text-secondary: #334155;
+    --text-muted: #64748b;
+
+    --color-teal-primary: #0b4f4a;
+    --color-teal-hover: #093e3a;
+    --color-teal-dark: #071a19;
+    --color-teal-light: #e6f3f1;
+
     --color-surface: #ffffff;
-    --color-surface-subtle: #f8fafc;
+    --color-surface-subtle: #eef2f1;
     --color-border: #e2e8f0;
+    --color-border-strong: #cbd5e1;
     --color-emergency: #dc2626;
+
+    /* Elevation & Radii */
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 16px;
+    --shadow-elevated: 0 12px 28px -8px rgba(15, 23, 42, 0.08), 0 4px 10px -4px rgba(15, 23, 42, 0.04);
+
+    /* Motion Tokens */
+    --duration-fast: 150ms;
+    --duration-normal: 220ms;
+    --duration-slow: 360ms;
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
+  html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     margin: 0;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: rgba(11, 79, 74, 0.16);
+    color: #071a19;
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: var(--color-teal-primary);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }
 
 /* Kiosk Architectural Backdrop */
 .kiosk-grid-bg {
-  background-color: #f8fafc;
-  background-image: radial-gradient(circle at 50% 0%, rgba(20, 184, 166, 0.08) 0%, transparent 60%),
-    linear-gradient(to right, rgba(226, 232, 240, 0.4) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(226, 232, 240, 0.4) 1px, transparent 1px);
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(11, 79, 74, 0.07) 0%, transparent 58%),
+    linear-gradient(to right, rgba(203, 213, 225, 0.35) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(203, 213, 225, 0.35) 1px, transparent 1px);
   background-size: 100% 100%, 32px 32px, 32px 32px;
 }
 
-/* Glassmorphism subtle clinical cards */
+/* Clinical Surface Cards (declare elevation once via border) */
 .clinical-card {
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.04), 0 2px 6px -1px rgba(15, 23, 42, 0.02);
+  background: var(--bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
 }
 
 .clinical-card-active {
-  background: #ffffff;
-  border: 1.5px solid #0f766e;
-  box-shadow: 0 10px 25px -3px rgba(15, 118, 110, 0.12), 0 4px 6px -2px rgba(15, 118, 110, 0.05);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--color-teal-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-elevated);
+}
+
+/* Interactive Button Press & Transition Primitives */
+.vc-pressable {
+  transition:
+    transform var(--duration-fast) var(--ease-out-expo),
+    background-color var(--duration-fast) var(--ease-out-expo),
+    border-color var(--duration-fast) var(--ease-out-expo),
+    color var(--duration-fast) var(--ease-out-expo),
+    opacity var(--duration-fast) var(--ease-out-expo);
+}
+
+.vc-pressable:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 /* Kiosk Ergonomic Touch Targets */
@@ -53,27 +114,38 @@
 }
 
 /* Indic Script Support: ensure matras and vowel markers never get clipped */
-[lang="gu-IN"], [lang="hi-IN"], .indic-text {
+[lang="gu-IN"],
+[lang="hi-IN"],
+.indic-text {
   line-height: 1.65;
   letter-spacing: 0.01em;
 }
 
 /* Focus outline for high-contrast accessibility */
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role="button"]:focus-visible {
-  outline: 2.5px solid #0f766e;
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2.5px solid var(--color-teal-primary);
   outline-offset: 3px;
 }
 
-/* Pulse Waveform Keyframes */
-@keyframes voice-wave {
-  0%, 100% { transform: scaleY(0.3); }
-  50% { transform: scaleY(1); }
-}
-
+/* Map Beacon Keyframes */
 @keyframes map-beacon {
-  0% { transform: scale(1); opacity: 0.9; }
-  50% { transform: scale(2.4); opacity: 0; }
-  100% { transform: scale(1); opacity: 0; }
+  0% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
 }
 
 .animate-map-beacon {
@@ -81,6 +153,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .vc-pressable,
+  .vc-pressable:active:not(:disabled) {
+    transition: none !important;
+    transform: none !important;
+  }
+
   .animate-map-beacon,
   .animate-pulse,
   .animate-spin,

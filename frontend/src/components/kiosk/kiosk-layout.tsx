@@ -105,6 +105,14 @@ export function KioskLayout({
         language !== "en-IN" ? "indic-text" : ""
       }`}
     >
+      {/* Skip to main content for keyboard users */}
+      <a
+        href="#kiosk-main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-[10px] focus:bg-[#0b4f4a] focus:text-white focus:font-bold focus:text-sm"
+      >
+        Skip to main content
+      </a>
+
       {/* Kiosk Sticky Header */}
       <KioskHeader
         hospitalName={hospital.name}
@@ -118,7 +126,7 @@ export function KioskLayout({
       />
 
       {/* Main Screen Content View */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+      <main id="kiosk-main-content" className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
         {currentScreen === "home" && (
           <KioskHome
             hospital={hospital}

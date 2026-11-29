@@ -1,6 +1,8 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { AudioWaveform } from "@/components/voice/audio-waveform";
+import { type AssistantVisualState, VoiceSphere3D } from "@/components/voice/voice-sphere-3d";
 
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
@@ -551,29 +553,68 @@ export function VoiceAssistant() {
   }
 
   return (
-    <section className="hospital-card voice-card" aria-labelledby="voice-title">
-      <p className="eyebrow">VoiceCare · Patient information</p>
-      <h1 id="voice-title">{copy.title}</h1>
-      <p className="intro">{copy.intro}</p>
+    <section
+      className="max-w-4xl mx-auto my-6 p-6 sm:p-8 rounded-[20px] bg-white border border-slate-200 space-y-6"
+      aria-labelledby="voice-title"
+    >
+      <div className="space-y-1">
+        <p className="text-xs font-bold text-[#0b4f4a]">VoiceCare · Patient information</p>
+        <h1 id="voice-title" className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          {copy.title}
+        </h1>
+        <p className="text-sm sm:text-base text-slate-600">{copy.intro}</p>
+      </div>
 
-      <div className="voice-notice" role="note">{copy.voiceNotice}</div>
-      <label className="voice-consent">
+      {/* Signature Dark Acoustic Voice Stage */}
+      <div className="rounded-[20px] bg-[#071a19] text-white border border-[#14433f] p-6 flex flex-col items-center text-center space-y-3">
+        <VoiceSphere3D
+          state={
+            (isListening
+              ? "listening"
+              : isProcessing
+                ? "processing"
+                : isSending || isSynthesizing
+                  ? "ai_responding"
+                  : isSpeaking
+                    ? "speaking"
+                    : "idle") as AssistantVisualState
+          }
+          size={220}
+          onClick={() => (isListening ? stopRecording() : void startRecording())}
+          ariaLabel={isListening ? copy.stop : copy.start}
+          ariaPressed={isListening}
+        />
+        <AudioWaveform
+          active={isListening || isSpeaking}
+          mediaStream={isListening ? streamRef.current : null}
+          audioElement={isSpeaking ? audioRef.current : null}
+          color={isListening ? "#34d399" : "#2dd4bf"}
+          barCount={20}
+        />
+      </div>
+
+      <div className="p-3.5 rounded-[12px] bg-[#e6f3f1] border border-[#b8ded9] text-xs font-medium text-[#073b37]" role="note">
+        {copy.voiceNotice}
+      </div>
+      <label className="flex items-start gap-2.5 text-sm font-medium text-slate-700 cursor-pointer">
         <input
           type="checkbox"
           checked={hasConsent}
           onChange={(event) => setHasConsent(event.target.checked)}
+          className="mt-1 rounded text-[#0b4f4a]"
         />
         <span>{copy.consent}</span>
       </label>
 
-      <label className="voice-language">
-        {copy.language}
+      <label className="block text-xs font-bold text-slate-700 space-y-1.5">
+        <span>{copy.language}</span>
         <select
           value={language}
           onChange={(event) => {
             const selectedLanguage = VoiceLanguageSchema.safeParse(event.target.value);
             if (selectedLanguage.success) setLanguage(selectedLanguage.data);
           }}
+          className="w-full rounded-[12px] border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 min-h-[44px]"
         >
           {VOICE_LANGUAGES.map((item) => (
             <option key={item.value} value={item.value} lang={item.value}>{item.label}</option>
@@ -582,7 +623,13 @@ export function VoiceAssistant() {
       </label>
 
       <div
-        className={`voice-indicator${isListening ? " is-listening" : ""}${isSpeaking ? " is-speaking" : ""}`}
+        className={`flex items-center gap-2.5 px-4 py-3 rounded-[12px] border text-sm font-semibold ${
+          isListening
+            ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+            : isSpeaking
+              ? "bg-[#e6f3f1] border-[#b8ded9] text-[#073b37]"
+              : "bg-slate-50 border-slate-200 text-slate-700"
+        }`}
         aria-live="polite"
       >
         <span className="voice-pulse" aria-hidden="true" />
@@ -600,12 +647,17 @@ export function VoiceAssistant() {
                     : "Voice and text are available."}
         </span>
       </div>
-      <div className="voice-actions">
-        <button type="button" onClick={() => void startRecording()} disabled={isListening || isProcessing}>
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={() => void startRecording()}
+          disabled={isListening || isProcessing}
+          className="vc-pressable px-5 py-3 rounded-[12px] bg-[#0b4f4a] hover:bg-[#093e3a] disabled:opacity-50 text-white font-bold text-sm min-h-[48px]"
+        >
           {copy.start}
         </button>
         <button
-          className="secondary-button"
+          className="vc-pressable px-5 py-3 rounded-[12px] border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 font-bold text-sm min-h-[48px]"
           type="button"
           onClick={stopRecording}
           disabled={!isListening}

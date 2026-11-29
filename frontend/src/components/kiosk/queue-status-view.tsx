@@ -94,16 +94,16 @@ export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
         <div>
           <button
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-sm font-bold text-teal-800 hover:text-teal-950 mb-2 transition-colors py-1.5 px-3 -ml-2 rounded-xl hover:bg-teal-50"
+            className="vc-pressable inline-flex items-center gap-2 text-sm font-bold text-[#0b4f4a] hover:text-[#073b37] mb-2 py-1.5 px-3 -ml-2 rounded-[10px] hover:bg-[#e6f3f1]"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span>{t.backToHome}</span>
           </button>
-          <h1 className="text-3xl font-black text-slate-900 tracking-tight">{t.queueTitle}</h1>
+          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">{t.queueTitle}</h1>
           <p className="text-base text-slate-600 mt-1">{t.queueSubtitle}</p>
-          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Live Hospital Queue · {liveWaitingCount} waiting</span>
+          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#e6f3f1] border border-[#b8ded9] text-xs font-semibold text-[#0b4f4a]">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+            <span className="tabular-nums">Live Hospital Queue · {liveWaitingCount} waiting</span>
           </div>
         </div>
       </div>
@@ -126,7 +126,7 @@ export function QueueStatusView({ language, onBack }: QueueStatusViewProps) {
         <button
           type="submit"
           disabled={loading}
-          className="px-6 py-4 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-60 text-white font-bold text-base shadow-xs min-h-[56px]"
+          className="vc-pressable px-6 py-4 rounded-[12px] bg-[#0b4f4a] hover:bg-[#093e3a] disabled:opacity-60 text-white font-bold text-base min-h-[56px]"
         >
           {loading ? "..." : t.checkStatusBtn}
         </button>

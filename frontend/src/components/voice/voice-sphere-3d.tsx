@@ -3,7 +3,15 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
-export type AssistantVisualState = "idle" | "listening" | "processing" | "speaking" | "error";
+export type AssistantVisualState =
+  | "idle"
+  | "mic_activated"
+  | "listening"
+  | "processing"
+  | "ai_responding"
+  | "speaking"
+  | "error"
+  | "completed";
 
 interface VoiceSphere3DProps {
   state: AssistantVisualState;
@@ -76,42 +84,65 @@ export function VoiceSphere3D({
       const sphereGroup = new THREE.Group();
       scene.add(sphereGroup);
 
-      // Color Palette based on Inspiration & Assistant State
-      const palette = {
+      const palette: Record<
+        AssistantVisualState,
+        { core: number; ringA: number; ringB: number; accent: number; glow: number }
+      > = {
         idle: {
-          core: 0x00f2fe,
-          ringA: 0x00c6ff,
-          ringB: 0x0072ff,
-          accent: 0x38ef7d,
-          glow: 0x00f2fe,
+          core: 0x0ea5a4,
+          ringA: 0x14b8a6,
+          ringB: 0x0b4f4a,
+          accent: 0x34d399,
+          glow: 0x14b8a6,
+        },
+        mic_activated: {
+          core: 0x2dd4bf,
+          ringA: 0x34d399,
+          ringB: 0x0ea5a4,
+          accent: 0x99f6e4,
+          glow: 0x2dd4bf,
         },
         listening: {
           core: 0x00f5d4,
           ringA: 0x00bbf9,
-          ringB: 0x4361ee,
-          accent: 0x7209b7,
+          ringB: 0x0ea5a4,
+          accent: 0x34d399,
           glow: 0x00f5d4,
         },
         processing: {
-          core: 0x8a2be2,
-          ringA: 0x4facfe,
-          ringB: 0x00f2fe,
-          accent: 0xff007f,
-          glow: 0x7928ca,
+          core: 0x818cf8,
+          ringA: 0x38bdf8,
+          ringB: 0x0ea5a4,
+          accent: 0xa78bfa,
+          glow: 0x6366f1,
+        },
+        ai_responding: {
+          core: 0x38bdf8,
+          ringA: 0x2dd4bf,
+          ringB: 0x0284c7,
+          accent: 0x5eead4,
+          glow: 0x38bdf8,
         },
         speaking: {
-          core: 0x00f2fe,
-          ringA: 0x4facfe,
-          ringB: 0x6b11ff,
-          accent: 0x00f5d4,
-          glow: 0x00f2fe,
+          core: 0x14b8a6,
+          ringA: 0x38bdf8,
+          ringB: 0x0b4f4a,
+          accent: 0x34d399,
+          glow: 0x14b8a4,
         },
         error: {
-          core: 0xff4b4b,
-          ringA: 0xff416c,
-          ringB: 0xff4b2b,
-          accent: 0xff8c00,
-          glow: 0xff416c,
+          core: 0xf43f5e,
+          ringA: 0xfb7185,
+          ringB: 0xe11d48,
+          accent: 0xf59e0b,
+          glow: 0xf43f5e,
+        },
+        completed: {
+          core: 0x10b981,
+          ringA: 0x34d399,
+          ringB: 0x059669,
+          accent: 0x6ee7b7,
+          glow: 0x10b981,
         },
       };
 
@@ -276,18 +307,28 @@ export function VoiceSphere3D({
 
   const accessibleName = ariaLabel ?? `Voice Assistant Status: ${state}`;
 
+  const STATE_LABELS: Record<AssistantVisualState, string> = {
+    idle: "STANDBY",
+    mic_activated: "MIC READY",
+    listening: "LISTENING",
+    processing: "TRANSCRIBING",
+    ai_responding: "RESPONDING",
+    speaking: "SPEAKING",
+    error: "ATTENTION",
+    completed: "CONFIRMED",
+  };
+
   // Fallback if WebGL unavailable or user prefers reduced motion
   if (!webglSupported || reducedMotion) {
     const pulseColors: Record<AssistantVisualState, string> = {
-      idle: "bg-gradient-to-tr from-cyan-500 via-blue-600 to-indigo-700 shadow-cyan-500/40",
-      listening: reducedMotion
-        ? "bg-gradient-to-tr from-emerald-400 via-cyan-500 to-blue-600 shadow-emerald-500/50"
-        : "bg-gradient-to-tr from-emerald-400 via-cyan-500 to-blue-600 shadow-emerald-500/50 animate-pulse",
-      processing: reducedMotion
-        ? "bg-gradient-to-tr from-purple-500 via-indigo-600 to-cyan-500 shadow-purple-500/50"
-        : "bg-gradient-to-tr from-purple-500 via-indigo-600 to-cyan-500 shadow-purple-500/50 animate-spin",
-      speaking: "bg-gradient-to-tr from-cyan-400 via-blue-500 to-purple-600 shadow-blue-500/50",
-      error: "bg-gradient-to-tr from-rose-500 via-amber-500 to-red-600 shadow-rose-500/40",
+      idle: "bg-[#0d2927] border-2 border-teal-400/50",
+      mic_activated: "bg-[#0e3532] border-2 border-emerald-400/80",
+      listening: "bg-[#0f3d38] border-2 border-teal-300",
+      processing: "bg-[#192347] border-2 border-indigo-400/80",
+      ai_responding: "bg-[#0c2e3d] border-2 border-sky-400/80",
+      speaking: "bg-[#0d3834] border-2 border-teal-300",
+      error: "bg-rose-950 border-2 border-rose-400",
+      completed: "bg-emerald-950 border-2 border-emerald-400",
     };
 
     return (
@@ -302,15 +343,15 @@ export function VoiceSphere3D({
         aria-pressed={ariaPressed}
       >
         <div
-          className={`w-40 h-40 rounded-full transition-all duration-500 shadow-2xl flex items-center justify-center ${pulseColors[state]}`}
+          className={`w-40 h-40 rounded-full transition-[background-color,border-color,transform] duration-300 flex items-center justify-center ${pulseColors[state]}`}
         >
-          <div className="w-28 h-28 rounded-full bg-slate-950/40 backdrop-blur-md border border-white/40 flex items-center justify-center">
+          <div className="w-28 h-28 rounded-full bg-[#071a19]/80 border border-white/25 flex items-center justify-center">
             <div className="space-y-1 text-center">
-              <span className="block text-[10px] font-bold tracking-widest text-cyan-300 uppercase font-mono">
-                ORBIT
+              <span className="block text-[10px] font-bold tracking-widest text-teal-300 font-mono">
+                VoiceCare
               </span>
-              <span className="block text-xs font-black text-white uppercase tracking-wider">
-                {state}
+              <span className="block text-xs font-extrabold text-white tracking-wider">
+                {STATE_LABELS[state]}
               </span>
             </div>
           </div>
@@ -329,13 +370,12 @@ export function VoiceSphere3D({
       aria-label={accessibleName}
       aria-pressed={ariaPressed}
     >
-      {/* HUD Header Inspired by "ORBIT - AI VOICE ASSISTANT / LISTEN" */}
       <div className="absolute top-2 text-center pointer-events-none z-10 space-y-0.5">
-        <span className="text-[10px] font-bold tracking-[0.25em] text-cyan-400/90 uppercase font-mono block">
-          ORBIT · AI VOICE ASSISTANT
+        <span className="text-[10px] font-bold tracking-[0.2em] text-teal-300/90 font-mono block">
+          VOICECARE ASSISTANT
         </span>
-        <span className="text-xs font-black tracking-widest text-white uppercase block animate-pulse">
-          {state === "listening" ? "LISTEN" : state === "processing" ? "THINKING" : state === "speaking" ? "SPEAKING" : "STANDBY"}
+        <span className="text-xs font-extrabold tracking-widest text-white block">
+          {STATE_LABELS[state]}
         </span>
       </div>
 
