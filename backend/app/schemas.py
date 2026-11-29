@@ -538,6 +538,21 @@ class KnowledgeDocumentResponse(BaseModel):
     revoked_at: datetime | None = None
 
 
+class WebsiteImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=8, max_length=500)
+    locale: AssistantLanguage = AssistantLanguage.ENGLISH_INDIA
+
+
+class WebsiteImportResponse(BaseModel):
+    source_url: str
+    collected_at: datetime
+    created_count: int
+    skipped_duplicates: int
+    documents: list[KnowledgeDocumentResponse]
+
+
 class Intent(StrEnum):
     GREETING = "greeting"
     HOSPITAL_INFO = "hospital_info"

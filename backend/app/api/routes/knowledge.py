@@ -11,6 +11,8 @@ from app.schemas import (
     KnowledgeDocumentApproveRequest,
     KnowledgeDocumentCreateRequest,
     KnowledgeDocumentResponse,
+    WebsiteImportRequest,
+    WebsiteImportResponse,
 )
 from app.services.knowledge import (
     KnowledgeDocumentNotFound,
@@ -18,6 +20,12 @@ from app.services.knowledge import (
     approve_document,
     create_draft_document,
     revoke_document,
+)
+from app.services.website_collector import (
+    WebsiteAccessRestrictedError,
+    WebsiteFetchError,
+    WebsiteValidationError,
+    import_website_to_knowledge_drafts,
 )
 
 router = APIRouter(prefix="/staff/knowledge-documents", tags=["knowledge"])
@@ -108,3 +116,42 @@ def revoke_knowledge_document(
             status_code=404,
             detail={"code": "KNOWLEDGE_DOCUMENT_NOT_FOUND", "message": "Knowledge document not found."},
         ) from exc
+
+
+@router.post("/import-website", response_model=WebsiteImportResponse, status_code=201)
+def import_website_knowledge_drafts(
+    payload: WebsiteImportRequest,
+    context: StaffContext = Depends(require_permission("hospital:settings:manage")),
+    db: Session = Depends(get_db),
+) -> WebsiteImportResponse:
+    try:
+        result = import_website_to_knowledge_drafts(
+            db,
+            hospital_id=context.hospital.hospital_id,
+            actor_user_id=context.user.user_id,
+            url=payload.url,
+            locale=payload.locale,
+        )
+    except WebsiteValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "WEBSITE_VALIDATION_ERROR", "message": str(exc)},
+        ) from exc
+    except WebsiteAccessRestrictedError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "WEBSITE_ACCESS_RESTRICTED", "message": str(exc)},
+        ) from exc
+    except WebsiteFetchError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "WEBSITE_FETCH_ERROR", "message": str(exc)},
+        ) from exc
+
+    return WebsiteImportResponse(
+        source_url=result.source_url,
+        collected_at=result.collected_at,
+        created_count=len(result.created_documents),
+        skipped_duplicates=result.skipped_duplicates,
+        documents=[KnowledgeDocumentResponse.model_validate(doc) for doc in result.created_documents],
+    )

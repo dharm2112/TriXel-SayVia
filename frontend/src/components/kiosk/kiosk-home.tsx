@@ -21,37 +21,27 @@ import { speechAudio } from "@/lib/audio-tts";
 import { type HospitalInfo } from "@/lib/hospital-info";
 import { TRANSLATIONS } from "@/lib/i18n";
 import { animatePageEntrance, animateStaggerCards } from "@/lib/motion";
-import { type VoiceLanguage } from "@/lib/voice";
+import {
+  clearVoiceSession,
+  createVoiceSession,
+  submitVoiceTurn,
+  synthesizeVoiceAudio,
+  transcribeVoiceAudio,
+  VoiceApiError,
+} from "@/lib/voice-api";
+import {
+  convertRecordingToWav,
+  type AssistantReply,
+  type VoiceLanguage,
+} from "@/lib/voice";
+
+const MAX_RECORDING_MS = 15_000;
 
 interface KioskHomeProps {
   hospital: HospitalInfo;
   language: VoiceLanguage;
   onNavigateAction: (actionKey: "doctors" | "booking" | "navigation" | "faqs" | "queue") => void;
   onEmergencyClick: () => void;
-}
-
-interface WebkitSpeechRecognitionEvent {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: {
-      [index: number]: {
-        transcript: string;
-      };
-    };
-  };
-}
-
-interface SpeechRecognitionInstance {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  onstart: (() => void) | null;
-  onresult: ((event: WebkitSpeechRecognitionEvent) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
 }
 
 export function KioskHome({
@@ -66,12 +56,24 @@ export function KioskHome({
   // Voice State Machine
   const [voiceState, setVoiceState] = useState<AssistantVisualState>("idle");
   const [transcript, setTranscript] = useState("");
-  const [assistantReply, setAssistantReply] = useState<string | null>(null);
-  const [hasAudioConsent, setHasAudioConsent] = useState(true);
+  const [assistantReply, setAssistantReply] = useState<AssistantReply | null>(null);
+  const [hasAudioConsent, setHasAudioConsent] = useState(false);
   const [textInput, setTextInput] = useState("");
   const [isMuted, setIsMuted] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
 
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const voiceSessionTokenRef = useRef<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const discardRecordingRef = useRef(false);
+  const recordingGenerationRef = useRef(0);
+  const sessionGenerationRef = useRef(0);
+  const requestAbortRef = useRef<AbortController | null>(null);
+  const audioAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (containerRef.current) {
@@ -80,185 +82,288 @@ export function KioskHome({
     }
   }, []);
 
-  const processQuestion = useCallback(
-    (query: string) => {
-      setTimeout(() => {
-        const lower = query.toLowerCase();
+  const stopStream = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }, []);
 
-        let reply = "";
-        if (
-          lower.includes("emergency") ||
-          lower.includes("urgent") ||
-          lower.includes("આપાત") ||
-          lower.includes("કટોકટી")
-        ) {
-          onEmergencyClick();
-          setVoiceState("idle");
-          return;
-        } else if (
-          lower.includes("cardio") ||
-          lower.includes("heart") ||
-          lower.includes("કાર્ડિયો") ||
-          lower.includes("हार्ट")
-        ) {
-          reply =
-            language === "gu-IN"
-              ? "કાર્ડિયોલોજી કેન્દ્ર ગ્રાઉન્ડ ફ્લોર પર રૂમ 102 માં આવેલું છે. શું તમે નકશા પર રસ્તો જોવા માંગો છો?"
-              : language === "hi-IN"
-              ? "कार्डियोलॉजी केंद्र ग्राउंड फ्लोर पर कमरा 102 में स्थित है। क्या आप नक्शे पर रास्ता देखना चाहते हैं?"
-              : "The Cardiology Center is located on the Ground Floor in Room 102. You can view step-by-step directions on the hospital map.";
-        } else if (
-          lower.includes("doctor") ||
-          lower.includes("appointment") ||
-          lower.includes("ડૉક્ટર") ||
-          lower.includes("डॉक्टर")
-        ) {
-          reply =
-            language === "gu-IN"
-              ? "ડૉ. અનન્યા શર્મા અને ડૉ. રાજેશ પટેલ આજે ઉપલબ્ધ છે. એપોઇન્ટમેન્ટ બુક કરવા માટે નીચેનું બટન દબાવો."
-              : language === "hi-IN"
-              ? "डॉ. अनन्या शर्मा और डॉ. राजेश पटेल आज उपलब्ध हैं। अपॉइंटमेंट बुक करने के लिए नीचे दिए गए बटन पर टैप करें।"
-              : "Dr. Ananya Sharma and Dr. Rajesh Patel have available slots today. Tap 'Book Appointment' to reserve your time.";
-        } else {
-          reply =
-            language === "gu-IN"
-              ? "ઓપીડી સમય સવારે 8:00 થી સાંજે 8:00 સુધીનો છે. બ્લડ ટેસ્ટ અને દવાઓ ગ્રાઉન્ડ ફ્લોર પર ઉપલબ્ધ છે."
-              : language === "hi-IN"
-              ? "ओपीडी का समय सुबह 8:00 से शाम 8:00 बजे तक है। दवाएं और जांच केंद्र ग्राउंड फ्लोर पर उपलब्ध हैं।"
-              : "Outpatient departments are open from 8:00 AM to 8:00 PM. Pharmacy and diagnostic facilities are on the Ground Floor.";
-        }
-
-        setAssistantReply(reply);
-        setVoiceState("speaking");
-
-        if (!isMuted) {
-          speechAudio.speak(
-            reply,
-            language,
-            () => setVoiceState("speaking"),
-            () => setVoiceState("idle"),
-            () => setVoiceState("idle"),
-          );
-        } else {
-          setTimeout(() => setVoiceState("idle"), 4000);
-        }
-      }, 750);
+  useEffect(
+    () => () => {
+      discardRecordingRef.current = true;
+      recordingGenerationRef.current += 1;
+      sessionGenerationRef.current += 1;
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      requestAbortRef.current?.abort();
+      audioAbortRef.current?.abort();
+      if (recorderRef.current?.state === "recording") {
+        recorderRef.current.stop();
+      }
+      stopStream();
+      audioRef.current?.pause();
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      speechAudio.stop();
     },
-    [isMuted, language, onEmergencyClick],
+    [stopStream],
   );
 
-  // Initialize SpeechRecognition if browser supports it
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const windowWithSpeech = window as unknown as {
-        SpeechRecognition?: new () => SpeechRecognitionInstance;
-        webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
-      };
-      const SpeechConstructor =
-        windowWithSpeech.SpeechRecognition || windowWithSpeech.webkitSpeechRecognition;
+  const ensureSessionToken = useCallback(async (): Promise<string | null> => {
+    if (!hasAudioConsent) return null;
+    if (voiceSessionTokenRef.current) return voiceSessionTokenRef.current;
+    const token = await createVoiceSession(language, hasAudioConsent);
+    if (token) voiceSessionTokenRef.current = token;
+    return token;
+  }, [hasAudioConsent, language]);
 
-      if (SpeechConstructor) {
-        const recognition = new SpeechConstructor();
-        recognition.continuous = false;
-        recognition.interimResults = true;
-        recognition.lang = language;
-
-        recognition.onstart = () => {
-          setVoiceState("listening");
-        };
-
-        recognition.onresult = (event: WebkitSpeechRecognitionEvent) => {
-          let currentTranscript = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            currentTranscript += event.results[i][0].transcript;
-          }
-          setTranscript(currentTranscript);
-        };
-
-        recognition.onerror = () => {
-          setVoiceState("error");
-          setTimeout(() => setVoiceState("idle"), 3000);
-        };
-
-        recognition.onend = () => {
-          setVoiceState("processing");
-        };
-
-        recognitionRef.current = recognition;
+  const playSynthesizedReply = useCallback(
+    async (replyToPlay: AssistantReply, sessionGeneration: number) => {
+      if (isMuted) {
+        setVoiceState("idle");
+        return;
       }
-    }
-  }, [language]);
 
-  // When speech recognition ends and we have a transcript in "processing" state
-  useEffect(() => {
-    if (voiceState === "processing" && transcript) {
-      processQuestion(transcript);
-    }
-  }, [voiceState, transcript, processQuestion]);
+      const abortController = new AbortController();
+      audioAbortRef.current?.abort();
+      audioAbortRef.current = abortController;
 
-  const simulatePhrase = useCallback(
-    (phrase: string) => {
-      setAssistantReply(null);
-      setTranscript("");
-      setVoiceState("listening");
+      try {
+        const audioBlob = await synthesizeVoiceAudio({
+          text: replyToPlay.text,
+          language: replyToPlay.language,
+          signal: abortController.signal,
+        });
+        if (sessionGeneration !== sessionGenerationRef.current) return;
 
-      let current = "";
-      let idx = 0;
-      const interval = setInterval(() => {
-        if (idx < phrase.length) {
-          current += phrase[idx];
-          setTranscript(current);
-          idx++;
-        } else {
-          clearInterval(interval);
-          setTimeout(() => {
-            setVoiceState("processing");
-          }, 500);
+        const audioUrl = URL.createObjectURL(audioBlob);
+        if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = audioUrl;
+
+        const audio = new Audio(audioUrl);
+        audio.muted = isMuted;
+        audio.onplaying = () => setVoiceState("speaking");
+        audio.onended = () => setVoiceState("idle");
+        audio.onpause = () => setVoiceState("idle");
+        audio.onerror = () => {
+          setVoiceState("idle");
+        };
+        audioRef.current = audio;
+        setVoiceState("speaking");
+        await audio.play();
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (sessionGeneration === sessionGenerationRef.current) {
+          setVoiceState("idle");
         }
-      }, 45);
+      } finally {
+        if (audioAbortRef.current === abortController) {
+          audioAbortRef.current = null;
+        }
+      }
     },
-    [],
+    [isMuted],
+  );
+
+  const processBackendQuestion = useCallback(
+    async (queryText: string) => {
+      const cleanQuery = queryText.trim();
+      if (!cleanQuery) return;
+
+      const sessionGeneration = sessionGenerationRef.current;
+      const abortController = new AbortController();
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = abortController;
+
+      setTranscript(cleanQuery);
+      setAssistantReply(null);
+      setStatusMessage("");
+      setVoiceState("processing");
+
+      try {
+        const sessionToken = await ensureSessionToken();
+        const reply = await submitVoiceTurn({
+          text: cleanQuery,
+          language,
+          sessionToken,
+          signal: abortController.signal,
+        });
+        if (sessionGeneration !== sessionGenerationRef.current) return;
+
+        setAssistantReply(reply);
+        if (reply.kind === "human_help") {
+          onEmergencyClick();
+        }
+        await playSynthesizedReply(reply, sessionGeneration);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof VoiceApiError && err.status === 401) {
+          voiceSessionTokenRef.current = null;
+        }
+        if (sessionGeneration === sessionGenerationRef.current) {
+          setVoiceState("error");
+          setStatusMessage(
+            err instanceof Error
+              ? err.message
+              : "The assistant service is unavailable. Please try again or ask reception.",
+          );
+        }
+      } finally {
+        if (requestAbortRef.current === abortController) {
+          requestAbortRef.current = null;
+        }
+      }
+    },
+    [ensureSessionToken, language, onEmergencyClick, playSynthesizedReply],
+  );
+
+  const transcribeAndAsk = useCallback(
+    async (mimeType: string, recordingGeneration: number) => {
+      const abortController = new AbortController();
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = abortController;
+
+      try {
+        const recording = new Blob(chunksRef.current, { type: mimeType });
+        chunksRef.current = [];
+        stopStream();
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+
+        if (!recording.size) {
+          setVoiceState("error");
+          setStatusMessage("No clear speech was recognized. Please try again or type your question.");
+          return;
+        }
+
+        const wav = await convertRecordingToWav(recording);
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+
+        const sessionToken = await ensureSessionToken();
+        const recognizedText = await transcribeVoiceAudio({
+          wav,
+          language,
+          sessionToken,
+          signal: abortController.signal,
+        });
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+
+        await processBackendQuestion(recognizedText);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof VoiceApiError && err.status === 401) {
+          voiceSessionTokenRef.current = null;
+        }
+        if (recordingGeneration === recordingGenerationRef.current) {
+          setVoiceState("error");
+          setStatusMessage(
+            err instanceof Error
+              ? err.message
+              : "Could not transcribe audio. Check microphone permission or use text input.",
+          );
+        }
+      } finally {
+        if (requestAbortRef.current === abortController) {
+          requestAbortRef.current = null;
+        }
+        stopStream();
+      }
+    },
+    [ensureSessionToken, language, processBackendQuestion, stopStream],
   );
 
   const samplePrompts = {
     "en-IN": [
       "Where is the Cardiology department?",
       "What are the visiting hours today?",
-      "I want to book an appointment with Dr. Sharma",
+      "Which doctors are available?",
     ],
     "hi-IN": [
       "कार्डियोलॉजी विभाग कहाँ स्थित है?",
       "आज ओपीडी में मिलने का समय क्या है?",
-      "डॉ. अनन्या शर्मा से अपॉइंटमेंट चाहिए",
+      "कौन-कौन से डॉक्टर उपलब्ध हैं?",
     ],
     "gu-IN": [
       "કાર્ડિયોલોજી વિભાગ ક્યાં આવેલો છે?",
       "મુલાકાતનો સમય શું છે?",
-      "ડૉ. અનન્યા શર્માની એપોઇન્ટમેન્ટ બુક કરવી છે",
+      "કયા ડૉક્ટરો ઉપલબ્ધ છે?",
     ],
   };
 
-  const handleToggleVoice = () => {
+  const handleToggleVoice = async () => {
     if (voiceState === "listening") {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {}
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+      if (recorderRef.current?.state === "recording") {
+        recorderRef.current.stop();
       }
-      setVoiceState("processing");
-    } else {
-      setAssistantReply(null);
-      setTranscript("");
-      setVoiceState("listening");
+      return;
+    }
 
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.start();
-        } catch {
-          simulatePhrase(samplePrompts[language][0]);
+    setStatusMessage("");
+    if (!hasAudioConsent) {
+      setVoiceState("error");
+      setStatusMessage("Please check the audio transcription consent box before starting the microphone.");
+      return;
+    }
+
+    if (
+      typeof window === "undefined" ||
+      !window.isSecureContext ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setVoiceState("error");
+      setStatusMessage("Microphone recording is unavailable here. Please type your question below.");
+      return;
+    }
+
+    const recordingGeneration = ++recordingGenerationRef.current;
+    discardRecordingRef.current = false;
+    setAssistantReply(null);
+    setTranscript("");
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recordingGeneration !== recordingGenerationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+        discardRecordingRef.current = true;
+        chunksRef.current = [];
+        setVoiceState("error");
+        setStatusMessage("Could not record audio. Check microphone permission or use text input.");
+        stopStream();
+      };
+      recorder.onstop = () => {
+        if (
+          discardRecordingRef.current ||
+          recordingGeneration !== recordingGenerationRef.current
+        ) {
+          chunksRef.current = [];
+          if (recordingGeneration === recordingGenerationRef.current) stopStream();
+          return;
         }
-      } else {
-        simulatePhrase(samplePrompts[language][0]);
+        setVoiceState("processing");
+        void transcribeAndAsk(recorder.mimeType, recordingGeneration);
+      };
+
+      recorder.start();
+      setVoiceState("listening");
+      timeoutRef.current = setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, MAX_RECORDING_MS);
+    } catch {
+      if (recordingGeneration === recordingGenerationRef.current) {
+        setVoiceState("error");
+        setStatusMessage("Could not access microphone. Check permission or use text input.");
+        stopStream();
       }
     }
   };
@@ -266,16 +371,38 @@ export function KioskHome({
   const handleTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!textInput.trim()) return;
-    setTranscript(textInput);
+    const submitted = textInput;
     setTextInput("");
-    setVoiceState("processing");
+    void processBackendQuestion(submitted);
   };
 
   const handleClear = () => {
+    discardRecordingRef.current = true;
+    recordingGenerationRef.current += 1;
+    sessionGenerationRef.current += 1;
+    requestAbortRef.current?.abort();
+    audioAbortRef.current?.abort();
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    stopStream();
+    chunksRef.current = [];
+    audioRef.current?.pause();
+    audioRef.current = null;
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    audioUrlRef.current = null;
     speechAudio.stop();
     setTranscript("");
     setAssistantReply(null);
+    setStatusMessage("");
+    setHasAudioConsent(false);
     setVoiceState("idle");
+
+    const activeToken = voiceSessionTokenRef.current;
+    voiceSessionTokenRef.current = null;
+    if (activeToken) {
+      void clearVoiceSession(activeToken);
+    }
   };
 
   return (
@@ -348,7 +475,7 @@ export function KioskHome({
             <VoiceSphere3D
               state={voiceState}
               size={280}
-              onClick={handleToggleVoice}
+              onClick={() => void handleToggleVoice()}
               ariaLabel={voiceState === "listening" ? t.tapToStop : t.tapToSpeak}
               ariaPressed={voiceState === "listening"}
               className="drop-shadow-[0_0_45px_rgba(0,242,254,0.35)]"
@@ -374,7 +501,7 @@ export function KioskHome({
                 <button
                   key={i}
                   type="button"
-                  onClick={() => simulatePhrase(prompt)}
+                  onClick={() => void processBackendQuestion(prompt)}
                   className="px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-teal-100 text-xs font-semibold border border-white/10 transition-colors text-left"
                 >
                   &ldquo;{prompt}&rdquo;
@@ -387,7 +514,8 @@ export function KioskHome({
           <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
             <button
               type="button"
-              onClick={handleToggleVoice}
+              onClick={() => void handleToggleVoice()}
+              disabled={voiceState === "processing"}
               className={`w-full sm:w-auto px-8 py-4 rounded-2xl font-black text-lg transition-all flex items-center justify-center gap-3 shadow-lg min-h-[64px] active:scale-95 ${
                 voiceState === "listening"
                   ? "bg-rose-600 hover:bg-rose-700 text-white animate-pulse shadow-rose-600/30"
@@ -416,7 +544,11 @@ export function KioskHome({
             <button
               type="button"
               onClick={() => {
-                setIsMuted(!isMuted);
+                const nextMuted = !isMuted;
+                setIsMuted(nextMuted);
+                if (nextMuted) {
+                  audioRef.current?.pause();
+                }
                 speechAudio.stop();
               }}
               className="px-4 py-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-sm font-bold border border-white/20 min-h-[64px] flex items-center gap-2"
@@ -436,6 +568,15 @@ export function KioskHome({
             </button>
           </div>
 
+          {statusMessage && (
+            <div
+              role="alert"
+              className="mt-4 w-full max-w-xl p-3.5 rounded-xl bg-amber-950/70 border border-amber-400/50 text-amber-100 text-sm font-semibold text-left"
+            >
+              {statusMessage}
+            </div>
+          )}
+
           {/* Live Transcript Display */}
           {transcript && (
             <div
@@ -452,20 +593,39 @@ export function KioskHome({
           {/* Spoken Verified Reply */}
           {assistantReply && (
             <div
-              className="mt-4 w-full max-w-xl p-5 rounded-2xl bg-teal-800/90 backdrop-blur-md border border-teal-400/40 text-left shadow-xl animate-in zoom-in-95 duration-200"
+              className={`mt-4 w-full max-w-xl p-5 rounded-2xl backdrop-blur-md border text-left shadow-xl animate-in zoom-in-95 duration-200 ${
+                assistantReply.kind === "human_help"
+                  ? "bg-rose-900/90 border-rose-400/60"
+                  : "bg-teal-800/90 border-teal-400/40"
+              }`}
+              role={assistantReply.kind === "human_help" ? "alert" : undefined}
               aria-live="polite"
             >
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200">
-                  VoiceCare Verified Response
+                  {assistantReply.kind === "human_help"
+                    ? "Urgent Human Assistance"
+                    : "VoiceCare Response"}
                 </span>
-                <span className="text-[10px] font-bold text-teal-300 uppercase tracking-widest font-mono">
-                  Grounded Fact
-                </span>
+                {assistantReply.source && (
+                  <span className="text-[10px] font-bold text-teal-300 uppercase tracking-widest font-mono">
+                    {assistantReply.source}
+                  </span>
+                )}
               </div>
               <p className="text-base sm:text-lg font-semibold text-teal-50 leading-relaxed">
-                {assistantReply}
+                {assistantReply.text}
               </p>
+              {assistantReply.kind === "human_help" && (
+                <div className="mt-3">
+                  <a
+                    href="tel:112"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider"
+                  >
+                    Call 112
+                  </a>
+                </div>
+              )}
             </div>
           )}
 

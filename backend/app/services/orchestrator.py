@@ -19,12 +19,18 @@ from app.schemas import (
 )
 from app.services.knowledge import RetrievedChunk, retrieve_approved_chunks
 from app.services.llm import LLMProvider, LLMProviderError
+from app.services.question_engine import (
+    ConversationContext,
+    build_contextual_query,
+    extract_conversation_context,
+    next_clarifying_question,
+)
 from app.services.voice_assistant import (
-    MEDICAL_TERMS,
     PATIENT_WORKFLOW_TERMS,
     _has_any,
     _normalize,
     is_emergency_text,
+    is_medical_advice_text,
     respond_to_turn,
 )
 
@@ -220,11 +226,16 @@ def _rag_source_references(chunks: list[RetrievedChunk]) -> list[SourceReference
         if chunk.document_id in seen:
             continue
         seen.add(chunk.document_id)
+        title = (
+            f"{chunk.title} ({chunk.source_label})"
+            if chunk.source_label.startswith("Website:")
+            else chunk.title
+        )
         refs.append(
             SourceReference(
                 source_type="knowledge_document",
                 source_id=str(chunk.document_id),
-                title=chunk.title,
+                title=title[:200],
                 version=str(chunk.version),
             )
         )
@@ -237,6 +248,7 @@ def _deterministic_result(
     db: Session,
     settings: Settings,
     chunks: list[RetrievedChunk],
+    conv_context: ConversationContext | None = None,
 ) -> AssistantTurnResult:
     det = respond_to_turn(text, language, db, settings)
     if det.source in _SOURCE_TO_ACTION:
@@ -289,6 +301,20 @@ def _deterministic_result(
     if chunks:
         top = chunks[0]
         prefix = f"[{top.section_anchor}] " if top.section_anchor else ""
+        source_note = (
+            f" (Source: {top.source_label})"
+            if top.source_label.startswith("Website:")
+            else ""
+        )
+        refs = _rag_source_references(chunks)
+        if conv_context and conv_context.user_context_summary:
+            refs.append(
+                SourceReference(
+                    source_type="user_context",
+                    source_id="conversation-context",
+                    title=f"User-provided context (unverified): {conv_context.user_context_summary}"[:200],
+                )
+            )
         return AssistantTurnResult(
             decision=AssistantDecision(
                 detected_language=language,
@@ -300,13 +326,40 @@ def _deterministic_result(
                 missing_information=[],
                 clarification_required=False,
                 confirmation_required=False,
-                response_text=f"{prefix}{top.text}"[:1000],
+                response_text=f"{prefix}{top.text}{source_note}"[:1000],
                 safety_flags=[],
                 human_escalation_required=False,
             ),
-            source_references=_rag_source_references(chunks),
+            source_references=refs,
             execution_status=ExecutionStatus.NOT_REQUESTED,
         )
+
+    if conv_context is not None:
+        follow_up = next_clarifying_question(
+            conv_context,
+            language,
+            has_sufficient_grounding=False,
+        )
+        if follow_up is not None:
+            question_text, missing_fields = follow_up
+            return AssistantTurnResult(
+                decision=AssistantDecision(
+                    detected_language=language,
+                    intent=Intent.UNKNOWN,
+                    action_class=ActionClass.HUMAN_HELP,
+                    retrieval=RetrievalPlan(required=True, query=text[:500]),
+                    database_lookup=LookupPlan(required=False, operation=None, parameters={}),
+                    proposed_action=ActionProposal(name=ActionName.NONE, parameters={}),
+                    missing_information=missing_fields,
+                    clarification_required=True,
+                    confirmation_required=False,
+                    response_text=question_text[:1000],
+                    safety_flags=[SafetyFlag.UNGROUNDED],
+                    human_escalation_required=False,
+                ),
+                source_references=[],
+                execution_status=ExecutionStatus.AWAITING_CLARIFICATION,
+            )
 
     return AssistantTurnResult(
         decision=AssistantDecision(
@@ -342,30 +395,35 @@ async def orchestrate_voice_turn(
         return _emergency_result(language)
 
     normalized = _normalize(text)
-    if _has_any(normalized, MEDICAL_TERMS):
+    if is_medical_advice_text(normalized):
         return _medical_advice_result(language)
     if _has_any(normalized, PATIENT_WORKFLOW_TERMS):
         return _unsupported_transaction_result(language, rejected=False)
 
-    # 2. Retrieve approved hospital-scoped static knowledge
+    # 2. Extract non-sensitive conversational context (FE-09) and enrich RAG query (FE-10)
+    conv_context = extract_conversation_context(history, text)
+    rag_query = build_contextual_query(text, conv_context)
+
+    # 3. Retrieve approved hospital-scoped static & website knowledge
     chunks = retrieve_approved_chunks(
         db,
         hospital_id=settings.hospital_id,
-        query=text,
+        query=rag_query,
         locale=language,
         limit=5,
     )
 
-    # 3. Deterministic-only mode
+    # 4. Deterministic-only mode
     if llm_provider is None:
-        return _deterministic_result(text, language, db, settings, chunks)
+        return _deterministic_result(text, language, db, settings, chunks, conv_context)
 
-    # 4. Call replaceable LLM adapter with untrusted RAG snippets; fallback on any error
+    # 5. Call replaceable LLM adapter with untrusted RAG snippets; fallback on any error
     snippet_payload = [
         {
             "title": c.title,
             "version": str(c.version),
             "source_label": c.source_label,
+            "verification_status": "staff_approved_hospital_fact",
             "section": c.section_anchor or "",
             "score": f"{c.score:.3f}",
             "text": c.text,
@@ -380,7 +438,7 @@ async def orchestrate_voice_turn(
             retrieved_snippets=snippet_payload,
         )
     except LLMProviderError:
-        return _deterministic_result(text, language, db, settings, chunks)
+        return _deterministic_result(text, language, db, settings, chunks, conv_context)
 
     # 5. Enforce backend capability, locale, grounding & safety boundaries over LLM output
     if SafetyFlag.EMERGENCY in decision.safety_flags or decision.intent == Intent.EMERGENCY:

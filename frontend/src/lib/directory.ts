@@ -89,3 +89,58 @@ export function getDoctors(apiBaseUrl: string): Promise<Doctor[]> {
 export function getLocations(apiBaseUrl: string): Promise<Location[]> {
   return getApiList(apiBaseUrl, "/api/v1/navigation/locations", z.array(LocationSchema));
 }
+
+export class NavigationRouteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NavigationRouteError";
+  }
+}
+
+/** Fetches and schema-validates a configured hospital navigation route. */
+export async function fetchNavigationRoute(params: {
+  origin_location_id: string;
+  destination_location_id: string;
+  accessible_only: boolean;
+  signal?: AbortSignal;
+}): Promise<NavigationRoute> {
+  const { signal, ...payload } = params;
+  const parsedRequest = RouteRequestSchema.safeParse(payload);
+  if (!parsedRequest.success) {
+    throw new NavigationRouteError("Choose a valid starting point and destination.");
+  }
+
+  let response: Response;
+  try {
+    response = await fetchWithTimeout("/api/navigation/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(parsedRequest.data),
+      cache: "no-store",
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    throw new NavigationRouteError("Route information is temporarily unavailable.");
+  }
+
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      typeof body === "object" &&
+      body !== null &&
+      "message" in body &&
+      typeof (body as { message?: unknown }).message === "string"
+        ? (body as { message: string }).message
+        : "No configured route is available.";
+    throw new NavigationRouteError(message);
+  }
+
+  const parsedResponse = RouteResponseSchema.safeParse(body);
+  if (!parsedResponse.success) {
+    throw new NavigationRouteError("Route information is temporarily unavailable.");
+  }
+  return parsedResponse.data;
+}

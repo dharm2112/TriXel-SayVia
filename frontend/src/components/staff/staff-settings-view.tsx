@@ -22,6 +22,13 @@ export function StaffSettingsView() {
         <p className="text-sm text-slate-500">Configure tenant parameters, emergency dispatch, and public profile</p>
       </div>
 
+      <div
+        role="note"
+        className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900"
+      >
+        Prototype Preview: No backend settings update endpoint is configured yet. Changes here are local preview state only.
+      </div>
+
       {savedNotice && (
         <div
           role="status"

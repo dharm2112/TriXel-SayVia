@@ -74,3 +74,77 @@ export async function updateStaffUserStatus(
     body: JSON.stringify({ is_active: isActive }),
   });
 }
+
+export interface KnowledgeDocumentData {
+  document_id: string;
+  hospital_id: string;
+  title: string;
+  locale: "en-IN" | "hi-IN" | "gu-IN";
+  source_label: string;
+  version: number;
+  status: "draft" | "approved" | "revoked" | "superseded";
+  content_checksum: string;
+  effective_from: string | null;
+  effective_to: string | null;
+  created_at: string;
+  approved_at: string | null;
+  revoked_at: string | null;
+}
+
+export async function listKnowledgeDocuments(
+  hospitalId: string,
+): Promise<KnowledgeDocumentData[]> {
+  return apiFetch<KnowledgeDocumentData[]>("/api/v1/staff/knowledge-documents", {
+    hospitalId,
+  });
+}
+
+export async function approveKnowledgeDocument(
+  documentId: string,
+  hospitalId: string,
+): Promise<KnowledgeDocumentData> {
+  return apiFetch<KnowledgeDocumentData>(
+    `/api/v1/staff/knowledge-documents/${documentId}/approve`,
+    {
+      method: "POST",
+      hospitalId,
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function revokeKnowledgeDocument(
+  documentId: string,
+  hospitalId: string,
+): Promise<KnowledgeDocumentData> {
+  return apiFetch<KnowledgeDocumentData>(
+    `/api/v1/staff/knowledge-documents/${documentId}/revoke`,
+    {
+      method: "POST",
+      hospitalId,
+    },
+  );
+}
+
+export interface WebsiteImportResponseData {
+  source_url: string;
+  collected_at: string;
+  created_count: number;
+  skipped_duplicates: number;
+  documents: KnowledgeDocumentData[];
+}
+
+export async function importKnowledgeFromWebsite(
+  url: string,
+  locale: "en-IN" | "hi-IN" | "gu-IN",
+  hospitalId: string,
+): Promise<WebsiteImportResponseData> {
+  return apiFetch<WebsiteImportResponseData>(
+    "/api/v1/staff/knowledge-documents/import-website",
+    {
+      method: "POST",
+      hospitalId,
+      body: JSON.stringify({ url, locale }),
+    },
+  );
+}

@@ -43,6 +43,7 @@ export function StaffShell() {
     loading,
     error,
     setHospitalId,
+    hasPermission,
     loginDev,
     logoutUser,
     refresh,
@@ -51,15 +52,44 @@ export function StaffShell() {
   const [activeTab, setActiveTab] = useState<StaffTab>("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const navItems: { key: StaffTab; label: string; icon: React.ReactNode }[] = [
+  const navItems: {
+    key: StaffTab;
+    label: string;
+    icon: React.ReactNode;
+    requiredPermission?: string;
+  }[] = [
     { key: "overview", label: "Overview", icon: <LayoutDashboard className="w-4 h-4" /> },
-    { key: "patients", label: "Patients", icon: <Users className="w-4 h-4" /> },
-    { key: "appointments", label: "Appointments", icon: <Calendar className="w-4 h-4" /> },
+    {
+      key: "patients",
+      label: "Patients",
+      icon: <Users className="w-4 h-4" />,
+      requiredPermission: "patients:read",
+    },
+    {
+      key: "appointments",
+      label: "Appointments",
+      icon: <Calendar className="w-4 h-4" />,
+      requiredPermission: "appointments:read",
+    },
     { key: "queue", label: "Queue & Check-in", icon: <ListOrdered className="w-4 h-4" /> },
-    { key: "knowledge", label: "Knowledge Base", icon: <BookOpen className="w-4 h-4" /> },
-    { key: "staff", label: "Staff & Roles", icon: <ShieldCheck className="w-4 h-4" /> },
+    {
+      key: "knowledge",
+      label: "Knowledge Base",
+      icon: <BookOpen className="w-4 h-4" />,
+      requiredPermission: "hospital:settings:manage",
+    },
+    {
+      key: "staff",
+      label: "Staff & Roles",
+      icon: <ShieldCheck className="w-4 h-4" />,
+      requiredPermission: "staff:read",
+    },
     { key: "settings", label: "Settings", icon: <Settings className="w-4 h-4" /> },
   ];
+
+  const visibleNavItems = navItems.filter(
+    (item) => !item.requiredPermission || hasPermission(item.requiredPermission),
+  );
 
   // If loading session
   if (loading && !identity) {
@@ -183,8 +213,8 @@ export function StaffShell() {
           </div>
 
           {/* Navigation Items */}
-          <nav className="p-3 space-y-1">
-            {navItems.map((item) => {
+          <nav className="p-3 space-y-1" aria-label="Staff workspace sections">
+            {visibleNavItems.map((item) => {
               const active = activeTab === item.key;
               return (
                 <button
@@ -229,13 +259,31 @@ export function StaffShell() {
             </button>
           </div>
 
-          <Link
-            href="/"
-            className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors border border-transparent hover:border-slate-800"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Open Patient Kiosk</span>
-          </Link>
+          <div className="space-y-1">
+            {hasPermission("patients:read") && (
+              <Link
+                href="/staff/patients"
+                className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-teal-300 hover:text-white hover:bg-slate-900 transition-colors"
+              >
+                <span>Open Patient Workflows →</span>
+              </Link>
+            )}
+            {hasPermission("appointments:read") && (
+              <Link
+                href="/staff/appointments"
+                className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-teal-300 hover:text-white hover:bg-slate-900 transition-colors"
+              >
+                <span>Open Slot Booking →</span>
+              </Link>
+            )}
+            <Link
+              href="/"
+              className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors border border-transparent hover:border-slate-800"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Open Patient Kiosk</span>
+            </Link>
+          </div>
         </div>
       </aside>
 

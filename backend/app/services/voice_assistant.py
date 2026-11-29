@@ -101,8 +101,24 @@ def _remember_turn(session_id: UUID | None, text: str) -> None:
             del turns[:-MAX_SESSION_TURNS]
 
 
+_EMERGENCY_COOCCURRENCE = (
+    ("chest", "pain"),
+    ("सीने", "दर्द"),
+    ("છાતી", "દુખાવ"),
+)
+
+
 def is_emergency_text(text: str) -> bool:
-    return _has_any(_normalize(text), EMERGENCY_PHRASES)
+    normalized = _normalize(text)
+    if _has_any(normalized, EMERGENCY_PHRASES):
+        return True
+    return any(a in normalized and b in normalized for a, b in _EMERGENCY_COOCCURRENCE)
+
+
+def is_medical_advice_text(text: str) -> bool:
+    # Exclude the hospital department name "general medicine" from medication advice triggers.
+    sanitized = _normalize(text).replace("general medicine", " ")
+    return _has_any(sanitized, MEDICAL_TERMS)
 
 
 def respond_to_turn(
@@ -142,7 +158,7 @@ def respond_to_turn(
             },
             "greeting",
         )
-    if _has_any(query, EMERGENCY_PHRASES):
+    if is_emergency_text(query):
         return _reply(
             "human_help",
             language,
@@ -184,7 +200,7 @@ def respond_to_turn(
             "staff-assistance",
         )
 
-    if _has_any(query, MEDICAL_TERMS):
+    if is_medical_advice_text(query):
         return _reply(
             "staff_assistance",
             language,

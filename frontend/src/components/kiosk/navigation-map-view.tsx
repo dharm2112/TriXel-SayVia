@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Accessibility,
   ArrowLeft,
@@ -14,9 +14,13 @@ import {
   VolumeX,
 } from "lucide-react";
 import { speechAudio } from "@/lib/audio-tts";
-import { type Location, type NavigationRoute } from "@/lib/directory";
+import {
+  fetchNavigationRoute,
+  NavigationRouteError,
+  type Location,
+  type NavigationRoute,
+} from "@/lib/directory";
 import { TRANSLATIONS } from "@/lib/i18n";
-import { computeMockRoute } from "@/lib/mock-data";
 import { type VoiceLanguage } from "@/lib/voice";
 
 interface NavigationMapViewProps {
@@ -45,48 +49,72 @@ export function NavigationMapView({
   const [destId, setDestId] = useState<string>(defaultDest?.location_id ?? "");
   const [accessibleOnly, setAccessibleOnly] = useState(false);
   const [isSpeakingRoute, setIsSpeakingRoute] = useState(false);
-  const [customRoute, setCustomRoute] = useState<NavigationRoute | null>(null);
+  const [route, setRoute] = useState<NavigationRoute | null>(null);
+  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
+  const [routeError, setRouteError] = useState("");
 
   // Isometric map view controls
   const [activeFloor, setActiveFloor] = useState<number>(0);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
 
-  // Compute route via real backend navigation API, with fallback to local graph
+  // Compute route via real backend navigation API (no mock fallback)
   useEffect(() => {
-    if (!originId || !destId || originId === destId) return;
-
     let active = true;
-    fetch("/api/navigation/route", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        origin_location_id: originId,
-        destination_location_id: destId,
-        accessible_only: accessibleOnly,
-      }),
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error("Backend route unavailable");
-        return (await res.json()) as NavigationRoute;
-      })
-      .then((data) => {
-        if (active) setCustomRoute(data);
-      })
-      .catch(() => {
-        // handled in useMemo fallback
-      });
+    const controller = new AbortController();
+
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+
+      if (!originId || !destId) {
+        setRoute(null);
+        setRouteError("");
+        setIsLoadingRoute(false);
+        return;
+      }
+
+      if (originId === destId) {
+        setRoute(null);
+        setRouteError("Starting point and destination are the same.");
+        setIsLoadingRoute(false);
+        return;
+      }
+
+      setIsLoadingRoute(true);
+      setRoute(null);
+      setRouteError("");
+
+      try {
+        const validatedRoute = await fetchNavigationRoute({
+          origin_location_id: originId,
+          destination_location_id: destId,
+          accessible_only: accessibleOnly,
+          signal: controller.signal,
+        });
+        if (active) {
+          setRoute(validatedRoute);
+        }
+      } catch (err) {
+        if (!active || (err instanceof DOMException && err.name === "AbortError")) {
+          return;
+        }
+        setRoute(null);
+        setRouteError(
+          err instanceof NavigationRouteError
+            ? err.message
+            : "No configured route is available.",
+        );
+      } finally {
+        if (active) {
+          setIsLoadingRoute(false);
+        }
+      }
+    });
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [originId, destId, accessibleOnly]);
-
-  const route: NavigationRoute | null = useMemo(() => {
-    if (!originId || !destId || originId === destId) {
-      return null;
-    }
-    return customRoute ?? computeMockRoute(originId, destId, accessibleOnly);
-  }, [originId, destId, accessibleOnly, customRoute]);
 
   const handleReadAloud = () => {
     if (!route) return;
@@ -239,7 +267,25 @@ export function NavigationMapView({
             </label>
           </div>
 
-          {/* Turn-by-turn steps */}
+          {/* Route status / error / turn-by-turn steps */}
+          {isLoadingRoute && (
+            <div
+              role="status"
+              className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-700"
+            >
+              Finding configured route…
+            </div>
+          )}
+
+          {!isLoadingRoute && routeError && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm font-semibold text-amber-900"
+            >
+              {routeError}
+            </div>
+          )}
+
           {route && (
             <div className="space-y-4 pt-4 border-t border-slate-200">
               <div className="flex items-center justify-between">
@@ -482,7 +528,7 @@ export function NavigationMapView({
               </g>
 
               {/* Wayfinding Route Corridor: Illuminated Glowing Ribbon */}
-              {originLocation && destLocation && originLocation !== destLocation && (
+              {route && originLocation && destLocation && originLocation !== destLocation && (
                 <g>
                   {/* Outer Route Glow Ribbon */}
                   <path

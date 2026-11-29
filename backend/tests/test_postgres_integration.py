@@ -38,10 +38,13 @@ def _is_safe_postgres_test_database(database_url: str) -> bool:
     except ArgumentError:
         return False
 
+    host = (parsed_url.host or "").lower()
+    is_local_host = host in {"localhost", "127.0.0.1", "::1"}
+    is_neon_test_host = host.endswith(".neon.tech") and not host.startswith("ep-silent-hill-ben21pwn")
     return (
         parsed_url.get_backend_name() == "postgresql"
         and parsed_url.database == "voicecare_test"
-        and parsed_url.host in {"localhost", "127.0.0.1", "::1"}
+        and (is_local_host or is_neon_test_host)
     )
 
 
@@ -57,6 +60,7 @@ def postgres_client(monkeypatch: pytest.MonkeyPatch, client) -> Iterator[tuple[o
         )
 
     monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", database_url)
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("AUTH_MODE", "development")
     monkeypatch.setenv("SESSION_SECRET", "postgres-integration-test-session-secret")

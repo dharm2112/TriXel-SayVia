@@ -3,7 +3,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_HOSPITAL_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -17,6 +17,19 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    database_url_unpooled: str | None = None
+
+    @field_validator("database_url", "database_url_unpooled", mode="before")
+    @classmethod
+    def normalize_postgres_url(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        if cleaned.startswith("postgres://"):
+            return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+        if cleaned.startswith("postgresql://"):
+            return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+        return cleaned
     hospital_id: UUID = DEFAULT_HOSPITAL_ID
     app_environment: Literal["development", "test", "production"] = Field(
         default="production",
@@ -40,7 +53,7 @@ class Settings(BaseSettings):
     sarvam_base_url: str = "https://api.sarvam.ai"
     sarvam_stt_model: str = "saaras:v4"
     sarvam_tts_model: str = "bulbul:v4-flash"
-    sarvam_tts_speaker: str = "shubh"
+    sarvam_tts_speaker: str = "kavya_hi_conversational"
     sarvam_tts_output_codec: Literal["wav", "mp3"] = "wav"
     llm_provider: Literal["deterministic", "ollama", "groq", "gemini"] = "deterministic"
     llm_fallback_provider: Literal["none", "deterministic", "ollama", "groq", "gemini"] = "deterministic"
@@ -51,7 +64,7 @@ class Settings(BaseSettings):
     groq_model: str = "qwen/qwen3.8-27b"
     google_api_key: SecretStr | None = None
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
     @model_validator(mode="after")

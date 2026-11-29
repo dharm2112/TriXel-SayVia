@@ -9,6 +9,8 @@
  * - Normalized, typed ApiError handling with error codes and descriptive messages
  */
 
+import { fetchWithTimeout } from "@/lib/fetch-utils";
+
 export class ApiError extends Error {
   public readonly status: number;
   public readonly code: string;
@@ -24,18 +26,21 @@ export class ApiError extends Error {
 }
 
 /**
- * Gets the configured backend API base URL with graceful fallback.
+ * Gets the configured backend API base URL.
+ * In browser context without NEXT_PUBLIC_API_BASE_URL, returns "" (same-origin)
+ * so requests route through the FE-01 /api/v1/[...path] proxy and preserve
+ * SameSite=strict session and CSRF cookies.
  */
 export function getApiBaseUrl(): string {
   if (typeof process !== "undefined") {
     if (process.env.NEXT_PUBLIC_API_BASE_URL) {
       return process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, "");
     }
-    if (process.env.API_BASE_URL) {
+    if (typeof window === "undefined" && process.env.API_BASE_URL) {
       return process.env.API_BASE_URL.replace(/\/+$/, "");
     }
   }
-  return "http://localhost:8000";
+  return typeof window !== "undefined" ? "" : "http://localhost:8000";
 }
 
 /**
@@ -143,7 +148,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     reqHeaders["Content-Type"] = "application/json";
   }
 
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     credentials: "include",
     ...customInit,
     headers: reqHeaders,
