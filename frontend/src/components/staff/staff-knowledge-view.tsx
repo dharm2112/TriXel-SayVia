@@ -62,6 +62,10 @@ export function StaffKnowledgeView() {
           <p className="text-sm text-slate-500">
             Tenant-scoped knowledge retrieval documents. The LLM retrieves ONLY from active approved records.
           </p>
+          <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600">
+            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+            <span>Roadmap Status: RAG Knowledge base management endpoint deferred in Backend Stage 2 · Interactive client preview active</span>
+          </div>
         </div>
       </div>
 
