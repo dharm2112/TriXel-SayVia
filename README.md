@@ -18,6 +18,7 @@
 | **Staff Workspace (`/staff`)** | Role-based, hospital-isolated portal (`hospital_admin`, `receptionist`, `doctor`, `laboratory_staff`, `pharmacist`, `emergency_staff`) with live queue management, doctor/slot CRUD, patient records, knowledge base management, and staff membership administration. |
 | **Native Authentication & Security** | Email/password authentication with **Argon2id** hashing, one-time initial `hospital_admin` bootstrap, server-managed `StaffSession` cookies (`HttpOnly`), `X-CSRF-Token` validation, login rate limiting, password-change session revocation, and `AuditEvent` logging. |
 
+Demo link :- https://trixel-sayvia.vercel.app/
 ---
 
 ## Application Routes
