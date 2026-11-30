@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Clock, Globe, ShieldAlert, UserCheck } from "lucide-react";
+import { ArrowLeft, Clock, Globe, ShieldAlert, UserCheck } from "lucide-react";
 import { SayViaEmblem } from "@/components/ui/sayvia-logo";
 import { TRANSLATIONS } from "@/lib/i18n";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "@/lib/voice";
@@ -110,6 +110,15 @@ export function KioskHeader({
             <ShieldAlert className="w-4 h-4 text-white stroke-[2.5]" aria-hidden="true" />
             <span className="hidden sm:inline">{t.emergencyButton}</span>
           </button>
+
+          <Link
+            href="/"
+            className="vc-pressable flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-[#2A6ACA] rounded-[10px] hover:bg-[#E8F0FC] min-h-[44px]"
+            title="Back to SayVia Home"
+          >
+            <ArrowLeft className="w-4 h-4 text-slate-500" aria-hidden="true" />
+            <span className="hidden lg:inline">SayVia Home</span>
+          </Link>
 
           <Link
             href="/staff"

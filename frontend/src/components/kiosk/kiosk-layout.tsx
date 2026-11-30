@@ -36,6 +36,37 @@ export function KioskLayout({
   const [selectedDoctorForBooking, setSelectedDoctorForBooking] = useState<Doctor | null>(null);
   const [initialMapDestination, setInitialMapDestination] = useState<string | undefined>(undefined);
 
+  const navigateKioskScreen = useCallback((nextScreen: KioskScreen) => {
+    setCurrentScreen((prev) => {
+      if (prev === nextScreen) return prev;
+      if (typeof window !== "undefined") {
+        window.history.pushState({ kioskScreen: nextScreen }, "", window.location.pathname + window.location.search);
+      }
+      return nextScreen;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!window.history.state || !("kioskScreen" in window.history.state)) {
+      window.history.replaceState({ kioskScreen: "home" }, "");
+    }
+    const onPopState = (event: PopStateEvent) => {
+      const targetScreen = (event.state as { kioskScreen?: KioskScreen } | null)?.kioskScreen;
+      if (targetScreen) {
+        setCurrentScreen(targetScreen);
+        if (targetScreen === "home") {
+          setSelectedDoctorForBooking(null);
+          setInitialMapDestination(undefined);
+        }
+      } else {
+        setCurrentScreen("home");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   // Modals
   const [isEmergencyOpen, setIsEmergencyOpen] = useState(false);
   const [isInactivityOpen, setIsInactivityOpen] = useState(false);
@@ -90,12 +121,12 @@ export function KioskLayout({
 
   const handleSelectDoctorToBook = (doc: Doctor) => {
     setSelectedDoctorForBooking(doc);
-    setCurrentScreen("booking");
+    navigateKioskScreen("booking");
   };
 
   const handleNavigateToClinicOnMap = (locationName: string) => {
     setInitialMapDestination(locationName);
-    setCurrentScreen("navigation");
+    navigateKioskScreen("navigation");
   };
 
   return (
@@ -120,8 +151,9 @@ export function KioskLayout({
         onLanguageChange={setLanguage}
         onEmergencyClick={() => setIsEmergencyOpen(true)}
         onHomeClick={() => {
-          setCurrentScreen("home");
+          navigateKioskScreen("home");
           setSelectedDoctorForBooking(null);
+          setInitialMapDestination(undefined);
         }}
       />
 
@@ -132,11 +164,11 @@ export function KioskLayout({
             hospital={hospital}
             language={language}
             onNavigateAction={(action) => {
-              if (action === "doctors") setCurrentScreen("doctors");
-              if (action === "booking") setCurrentScreen("booking");
-              if (action === "navigation") setCurrentScreen("navigation");
-              if (action === "faqs") setCurrentScreen("faqs");
-              if (action === "queue") setCurrentScreen("queue");
+              if (action === "doctors") navigateKioskScreen("doctors");
+              if (action === "booking") navigateKioskScreen("booking");
+              if (action === "navigation") navigateKioskScreen("navigation");
+              if (action === "faqs") navigateKioskScreen("faqs");
+              if (action === "queue") navigateKioskScreen("queue");
             }}
             onEmergencyClick={() => setIsEmergencyOpen(true)}
           />
@@ -148,7 +180,7 @@ export function KioskLayout({
             departments={departments}
             language={language}
             onSelectDoctorToBook={handleSelectDoctorToBook}
-            onBack={() => setCurrentScreen("home")}
+            onBack={() => navigateKioskScreen("home")}
           />
         )}
 
@@ -159,7 +191,7 @@ export function KioskLayout({
             language={language}
             onBack={() => {
               setSelectedDoctorForBooking(null);
-              setCurrentScreen("home");
+              navigateKioskScreen("home");
             }}
             onNavigateToClinic={handleNavigateToClinicOnMap}
           />
@@ -172,7 +204,7 @@ export function KioskLayout({
             language={language}
             onBack={() => {
               setInitialMapDestination(undefined);
-              setCurrentScreen("home");
+              navigateKioskScreen("home");
             }}
           />
         )}
@@ -180,14 +212,14 @@ export function KioskLayout({
         {currentScreen === "faqs" && (
           <FaqView
             language={language}
-            onBack={() => setCurrentScreen("home")}
+            onBack={() => navigateKioskScreen("home")}
           />
         )}
 
         {currentScreen === "queue" && (
           <QueueStatusView
             language={language}
-            onBack={() => setCurrentScreen("home")}
+            onBack={() => navigateKioskScreen("home")}
           />
         )}
       </main>

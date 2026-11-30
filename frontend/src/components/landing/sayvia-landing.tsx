@@ -205,7 +205,7 @@ export function SayViaLanding({
   ];
 
   return (
-    <div ref={rootRef} className="min-h-screen bg-[#EFF2F5] text-[#0B0706] antialiased">
+    <div ref={rootRef} className="min-h-screen kiosk-grid-bg text-[#0B0706] antialiased">
       {/* SECTION 0 — STICKY EDITORIAL NAVIGATION */}
       <header
         className={`sticky top-0 z-50 transition-all duration-300 ${
@@ -335,7 +335,7 @@ export function SayViaLanding({
       {/* SECTION 1 — HERO (MEDORA-INSPIRED ASYMMETRIC TWO-COLUMN COMPOSITION) */}
       <section
         id="home"
-        className="relative overflow-hidden bg-gradient-to-b from-white via-[#F6F8FB] to-[#EFF2F5] py-6 sm:py-8 lg:py-10 lg:min-h-[calc(100vh-4rem)] flex items-center"
+        className="relative overflow-hidden kiosk-grid-bg py-6 sm:py-8 lg:py-10 lg:min-h-[calc(100vh-4rem)] flex items-center"
       >
         <div
           className="pointer-events-none absolute -top-24 -left-24 h-96 w-96 rounded-full bg-[#2A6ACA]/[0.05] blur-3xl"
@@ -483,7 +483,7 @@ export function SayViaLanding({
       </section>
 
       {/* SECTION 3 — ABOUT SAYVIA */}
-      <section id="about" className="reveal-section py-20 lg:py-28 bg-[#EFF2F5]">
+      <section id="about" className="reveal-section py-20 lg:py-28 kiosk-grid-bg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
             <div className="lg:col-span-6">
@@ -609,7 +609,7 @@ export function SayViaLanding({
       </section>
 
       {/* SECTION 5 — HOW IT WORKS (HORIZONTAL DESKTOP / VERTICAL MOBILE) */}
-      <section id="how-it-works" className="reveal-section py-20 lg:py-28 bg-[#EFF2F5]">
+      <section id="how-it-works" className="reveal-section py-20 lg:py-28 kiosk-grid-bg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto space-y-3 mb-14">
             <p className="text-xs font-semibold tracking-[0.12em] uppercase text-[#2A6ACA]">

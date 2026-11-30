@@ -186,11 +186,13 @@ export function StaffShell() {
           </form>
 
           <div className="border-t border-slate-800/80 pt-4 flex items-center justify-between text-xs text-slate-500">
-            <Link href="/" className="hover:text-slate-300 flex items-center gap-1.5 transition-colors">
+            <Link href="/kiosk" className="hover:text-slate-300 flex items-center gap-1.5 transition-colors">
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Open Patient Kiosk</span>
             </Link>
-            <span>v1.0 Production Stack</span>
+            <Link href="/" className="hover:text-slate-300 transition-colors">
+              SayVia Home
+            </Link>
           </div>
         </div>
       </div>
@@ -315,11 +317,17 @@ export function StaffShell() {
               </Link>
             )}
             <Link
-              href="/"
+              href="/kiosk"
               className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors border border-transparent hover:border-slate-800"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Open Patient Kiosk</span>
+            </Link>
+            <Link
+              href="/"
+              className="flex items-center justify-center gap-2 py-1.5 px-3 rounded-xl text-xs font-semibold text-slate-500 hover:text-white hover:bg-slate-900 transition-colors"
+            >
+              <span>SayVia Home</span>
             </Link>
           </div>
         </div>

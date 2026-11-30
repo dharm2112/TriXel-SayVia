@@ -557,6 +557,22 @@ export function VoiceAssistant() {
       className="max-w-4xl mx-auto my-6 p-6 sm:p-8 rounded-[20px] bg-white border border-slate-200 space-y-6"
       aria-labelledby="voice-title"
     >
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <a
+          href="/"
+          className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-[#2A6ACA] transition-colors"
+        >
+          <span aria-hidden="true">←</span>
+          <span>Back to SayVia</span>
+        </a>
+        <a
+          href="/kiosk"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EFF2F5] hover:bg-[#E2E8F0] text-xs font-semibold text-[#0B0706] transition-colors"
+        >
+          <span>Open Patient Kiosk</span>
+        </a>
+      </div>
+
       <div className="space-y-1">
         <p className="text-xs font-bold text-[#0b4f4a]">SayVia · Patient information</p>
         <h1 id="voice-title" className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
