@@ -116,7 +116,7 @@ describe("FE-06.3: Header language attributes & semantic home button", () => {
     );
 
     expect(html).toContain('<button type="button"');
-    expect(html).toContain('aria-label="VoiceCare Home"');
+    expect(html).toContain('aria-label="SayVia Home"');
     expect(html).toContain('lang="gu-IN"');
     expect(html).toContain('lang="hi-IN"');
     expect(html).toContain('lang="en-IN"');

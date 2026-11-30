@@ -4,7 +4,7 @@ import { type AppointmentSlot } from "./staff-contracts";
 
 export const MOCK_HOSPITAL_INFO: HospitalInfo = {
   hospital_id: "e4a2c560-1e5b-42f3-a170-13a83000b001",
-  name: "VoiceCare General Hospital & Medical Institute",
+  name: "SayVia General Hospital & Medical Institute",
   address: "Sector 14, Knowledge Corridor, Gandhinagar, Gujarat 382010",
   phone: "+91 (0) 79 5550 0100",
   opening_hours: "24/7 Emergency & Inpatient · OPD: Mon–Sat, 8:00 AM – 8:00 PM",

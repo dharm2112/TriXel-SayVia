@@ -2,24 +2,35 @@
 
 @layer base {
   :root {
-    --font-sans: var(--font-display, "Plus Jakarta Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Gujarati", "Noto Sans Devanagari", sans-serif;
+    --font-sans: var(--font-body, "Inter"), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Gujarati", "Noto Sans Devanagari", sans-serif;
+    --font-heading: var(--font-display, "Manrope"), var(--font-body, "Inter"), sans-serif;
     --font-code: var(--font-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
 
+    /* SayVia Medora Foundation Tokens */
+    --sayvia-bg: #eff2f5;
+    --sayvia-blue: #2a6aca;
+    --sayvia-blue-hover: #2157a8;
+    --sayvia-blue-muted: #aab8c8;
+    --sayvia-blue-secondary: #6f8fbf;
+    --sayvia-ink: #0b0706;
+    --sayvia-warm: #a65f49;
+    --sayvia-warm-deep: #5a3f38;
+
     /* Surface & Brand Tokens */
-    --bg-canvas: #f5f7f6;
+    --bg-canvas: #eff2f5;
     --bg-surface: #ffffff;
-    --bg-surface-subtle: #eef2f1;
-    --bg-voice-stage: #071a19;
-    --bg-voice-elevated: #0d2927;
+    --bg-surface-subtle: #e5ebf1;
+    --bg-voice-stage: #0b1628;
+    --bg-voice-elevated: #13233d;
 
-    --text-primary: #0f172a;
+    --text-primary: #0b0706;
     --text-secondary: #334155;
-    --text-muted: #64748b;
+    --text-muted: #5c6b7f;
 
-    --color-teal-primary: #0b4f4a;
-    --color-teal-hover: #093e3a;
-    --color-teal-dark: #071a19;
-    --color-teal-light: #e6f3f1;
+    --color-teal-primary: #2a6aca;
+    --color-teal-hover: #2157a8;
+    --color-teal-dark: #0b1628;
+    --color-teal-light: #e8f0fc;
 
     --color-surface: #ffffff;
     --color-surface-subtle: #eef2f1;

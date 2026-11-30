@@ -5,7 +5,7 @@ import { getHospitalInfo } from "./hospital-info";
 
 const hospitalResponse = {
   hospital_id: "11111111-1111-4111-8111-111111111111",
-  name: "VoiceCare Demo Hospital",
+  name: "SayVia Demo Hospital",
   address: "Demo Campus, Ahmedabad, Gujarat, India",
   phone: "+91-00000-00000",
   opening_hours: "Monday-Friday, 09:00-17:00 (demo only)",
@@ -30,7 +30,7 @@ describe("getHospitalInfo", () => {
 
     const result = await getHospitalInfo("http://backend:8000");
 
-    expect(result.name).toBe("VoiceCare Demo Hospital");
+    expect(result.name).toBe("SayVia Demo Hospital");
     expect(fetchMock).toHaveBeenCalledWith(
       new URL("/api/v1/hospital-info", "http://backend:8000"),
       expect.objectContaining({ cache: "no-store", signal: expect.any(AbortSignal) }),

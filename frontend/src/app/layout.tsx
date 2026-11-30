@@ -1,11 +1,18 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Inter, JetBrains_Mono, Manrope } from "next/font/google";
 import "./globals.css";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const manrope = Manrope({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: ["500", "600", "700", "800"],
   variable: "--font-display",
+  display: "swap",
+});
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-body",
   display: "swap",
 });
 
@@ -17,16 +24,16 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VoiceCare | Multilingual AI Hospital Assistant",
+  title: "SayVia | Your voice. Your way to care.",
   description:
-    "Voice-first hospital appointment booking, live queue status, and doctor room finder in English, Hindi, and Gujarati.",
+    "SayVia is a hospital-focused digital healthcare platform built around human voice, clarity, and connected care—combining multilingual voice assistance, appointment booking, live queue tracking, and wayfinding.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en-IN"
-      className={`${plusJakartaSans.variable} ${jetBrainsMono.variable}`}
+      className={`${manrope.variable} ${inter.variable} ${jetBrainsMono.variable}`}
     >
       <body>{children}</body>
     </html>

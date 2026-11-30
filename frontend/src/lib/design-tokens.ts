@@ -1,48 +1,53 @@
 /**
- * VoiceCare Design System Tokens
- * Grounded in clinical clarity, high-contrast legibility (en-IN / hi-IN / gu-IN),
+ * SayVia Design System Tokens
+ * Grounded in the Medora clinical palette, high-contrast legibility (en-IN / hi-IN / gu-IN),
  * and GPU-composited motion timing.
  */
 
-export const VOICECARE_TOKENS = {
+export const SAYVIA_TOKENS = {
   colors: {
-    canvas: "#f5f7f6",
-    surface: "#ffffff",
-    surfaceSubtle: "#eef2f1",
-    voiceStage: "#071a19",
-    voiceStageElevated: "#0d2927",
-    textPrimary: "#0f172a",
+    canvas: "#EFF2F5",
+    surface: "#FFFFFF",
+    surfaceSubtle: "#E5EBF1",
+    voiceStage: "#0B1628",
+    voiceStageElevated: "#13233D",
+    textPrimary: "#0B0706",
     textSecondary: "#334155",
-    textMuted: "#64748b",
-    brandPrimary: "#0b4f4a",
-    brandHover: "#093e3a",
-    brandSubtle: "#e6f3f1",
-    brandBorder: "#99d5cf",
+    textMuted: "#5C6B7F",
+    brandPrimary: "#2A6ACA",
+    brandHover: "#2157A8",
+    brandSecondary: "#6F8FBF",
+    brandMuted: "#AAB8C8",
+    brandSubtle: "#E8F0FC",
+    brandBorder: "#C2D5F2",
+    warmAccent: "#A65F49",
+    warmDeep: "#5A3F38",
     success: "#047857",
-    successBg: "#ecfdf5",
-    warning: "#b45309",
-    warningBg: "#fffbeb",
-    danger: "#dc2626",
-    dangerBg: "#fef2f2",
-    borderSubtle: "#e2e8f0",
-    borderStrong: "#cbd5e1",
+    successBg: "#ECFDF5",
+    warning: "#B45309",
+    warningBg: "#FFFBEB",
+    danger: "#DC2626",
+    dangerBg: "#FEF2F2",
+    borderSubtle: "#DCE3EC",
+    borderStrong: "#AAB8C8",
   },
   typography: {
-    displayFamily: "var(--font-display), -apple-system, BlinkMacSystemFont, 'Noto Sans', sans-serif",
+    displayFamily: "var(--font-display), 'Manrope', -apple-system, BlinkMacSystemFont, 'Noto Sans', sans-serif",
     bodyFamily:
-      "var(--font-display), 'Noto Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif",
+      "var(--font-body), 'Inter', 'Noto Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif",
     monoFamily: "var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace",
   },
   radii: {
     sm: "10px",
     md: "14px",
     lg: "16px",
+    hero: "24px",
     pill: "9999px",
   },
   elevation: {
-    card: "0 1px 2px rgba(15, 23, 42, 0.04)",
-    elevated: "0 12px 28px -8px rgba(15, 23, 42, 0.08), 0 4px 10px -4px rgba(15, 23, 42, 0.04)",
-    focus: "0 0 0 3px rgba(11, 79, 74, 0.22)",
+    card: "0 1px 2px rgba(11, 7, 6, 0.04)",
+    elevated: "0 16px 36px -12px rgba(11, 22, 40, 0.12), 0 4px 12px -4px rgba(42, 106, 202, 0.08)",
+    focus: "0 0 0 3px rgba(42, 106, 202, 0.25)",
   },
   motion: {
     durationFastMs: 150,
@@ -58,3 +63,5 @@ export const VOICECARE_TOKENS = {
     xl: 1280,
   },
 } as const;
+
+export const VOICECARE_TOKENS = SAYVIA_TOKENS;

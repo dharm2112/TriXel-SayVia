@@ -347,8 +347,8 @@ export function VoiceSphere3D({
         >
           <div className="w-28 h-28 rounded-full bg-[#071a19]/80 border border-white/25 flex items-center justify-center">
             <div className="space-y-1 text-center">
-              <span className="block text-[10px] font-bold tracking-widest text-teal-300 font-mono">
-                VoiceCare
+              <span className="block text-[10px] font-bold tracking-widest text-blue-300 font-mono">
+                SayVia
               </span>
               <span className="block text-xs font-extrabold text-white tracking-wider">
                 {STATE_LABELS[state]}
@@ -371,8 +371,8 @@ export function VoiceSphere3D({
       aria-pressed={ariaPressed}
     >
       <div className="absolute top-2 text-center pointer-events-none z-10 space-y-0.5">
-        <span className="text-[10px] font-bold tracking-[0.2em] text-teal-300/90 font-mono block">
-          VOICECARE ASSISTANT
+        <span className="text-[10px] font-bold tracking-[0.2em] text-blue-300/90 font-mono block">
+          SAYVIA ASSISTANT
         </span>
         <span className="text-xs font-extrabold tracking-widest text-white block">
           {STATE_LABELS[state]}

@@ -347,7 +347,7 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
     <StaffWorkspaceContext.Provider value={value}>
       <main className="page-shell">
         <section className="hospital-card staff-card staff-workspace">
-          <p className="eyebrow">VoiceCare · Staff workflows</p>
+          <p className="eyebrow">SayVia · Staff workflows</p>
           {loading ? <p role="status">Checking your staff session…</p> : null}
           {error ? (
             <p className="status-message" role="alert">

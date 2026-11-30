@@ -55,7 +55,7 @@ const COPY: Record<
   }
 > = {
   "en-IN": {
-    title: "Talk to VoiceCare",
+    title: "Talk to SayVia",
     intro: "Ask about configured hospital hours, departments, doctors, or contact details.",
     language: "Choose your language",
     start: "Start listening",
@@ -67,7 +67,7 @@ const COPY: Record<
     send: "Send question",
     clear: "End this session and clear conversation",
     voiceNotice:
-      "Prototype notice: microphone audio and spoken response text are sent to the configured speech service. VoiceCare does not retain the audio. Do not speak patient names, contact details, or medical information.",
+      "Prototype notice: microphone audio and spoken response text are sent to the configured speech service. SayVia does not retain the audio. Do not speak patient names, contact details, or medical information.",
     consent: "I understand and agree to send this recording to the configured speech service for transcription.",
     emergencyTitle: "Need urgent human help?",
     emergencyText:
@@ -85,7 +85,7 @@ const COPY: Record<
     textOnly: "Text is available below. Spoken playback could not be generated.",
   },
   "hi-IN": {
-    title: "VoiceCare से बात करें",
+    title: "SayVia से बात करें",
     intro: "दर्ज किए गए अस्पताल के समय, विभाग, डॉक्टर या संपर्क जानकारी पूछें।",
     language: "अपनी भाषा चुनें",
     start: "सुनना शुरू करें",
@@ -97,7 +97,7 @@ const COPY: Record<
     send: "सवाल भेजें",
     clear: "सत्र समाप्त करें और बातचीत मिटाएँ",
     voiceNotice:
-      "प्रोटोटाइप सूचना: माइक्रोफ़ोन की रिकॉर्डिंग और बोले जाने वाले जवाब का टेक्स्ट कॉन्फ़िगर की गई स्पीच सेवा को भेजा जाता है। VoiceCare ऑडियो सहेजता नहीं है। मरीज का नाम, संपर्क या चिकित्सकीय जानकारी न बोलें।",
+      "प्रोटोटाइप सूचना: माइक्रोफ़ोन की रिकॉर्डिंग और बोले जाने वाले जवाब का टेक्स्ट कॉन्फ़िगर की गई स्पीच सेवा को भेजा जाता है। SayVia ऑडियो सहेजता नहीं है। मरीज का नाम, संपर्क या चिकित्सकीय जानकारी न बोलें।",
     consent: "मैं समझता/समझती हूँ और रिकॉर्डिंग कॉन्फ़िगर की गई स्पीच सेवा को भेजने के लिए सहमत हूँ।",
     emergencyTitle: "तत्काल मानवीय सहायता चाहिए?",
     emergencyText:
@@ -115,7 +115,7 @@ const COPY: Record<
     textOnly: "जवाब नीचे उपलब्ध है। आवाज़ तैयार नहीं हो सकी।",
   },
   "gu-IN": {
-    title: "VoiceCare સાથે વાત કરો",
+    title: "SayVia સાથે વાત કરો",
     intro: "દર્જ કરેલા હોસ્પિટલના સમય, વિભાગો, ડૉક્ટરો અથવા સંપર્કની માહિતી પૂછો.",
     language: "તમારી ભાષા પસંદ કરો",
     start: "સાંભળવાનું શરૂ કરો",
@@ -127,7 +127,7 @@ const COPY: Record<
     send: "પ્રશ્ન મોકલો",
     clear: "સત્ર સમાપ્ત કરો અને વાતચીત સાફ કરો",
     voiceNotice:
-      "પ્રોટોટાઇપ સૂચના: માઇક્રોફોનનું રેકોર્ડિંગ અને બોલાયેલા જવાબનો લખાણ કોન્ફિગર કરેલી સ્પીચ સેવાને મોકલાય છે. VoiceCare ઑડિયો સાચવતું નથી. દર્દીનું નામ, સંપર્ક અથવા તબીબી માહિતી ન બોલો.",
+      "પ્રોટોટાઇપ સૂચના: માઇક્રોફોનનું રેકોર્ડિંગ અને બોલાયેલા જવાબનો લખાણ કોન્ફિગર કરેલી સ્પીચ સેવાને મોકલાય છે. SayVia ઑડિયો સાચવતું નથી. દર્દીનું નામ, સંપર્ક અથવા તબીબી માહિતી ન બોલો.",
     consent: "હું સમજું છું અને રેકોર્ડિંગ કોન્ફિગર કરેલી સ્પીચ સેવાને મોકલવા સંમત છું.",
     emergencyTitle: "તાત્કાલિક માનવીય મદદ જોઈએ છે?",
     emergencyText:
@@ -148,7 +148,7 @@ const COPY: Record<
 
 type ConversationEntry = {
   id: string;
-  speaker: "You" | "VoiceCare";
+  speaker: "You" | "SayVia";
   text: string;
 };
 
@@ -421,7 +421,7 @@ export function VoiceAssistant() {
       setReply(mappedReply);
       setConversation((items) => [
         ...items,
-        { id: crypto.randomUUID(), speaker: "VoiceCare", text: mappedReply.text },
+        { id: crypto.randomUUID(), speaker: "SayVia", text: mappedReply.text },
       ]);
       if (!isMuted) {
         void playResponse(mappedReply);
@@ -558,7 +558,7 @@ export function VoiceAssistant() {
       aria-labelledby="voice-title"
     >
       <div className="space-y-1">
-        <p className="text-xs font-bold text-[#0b4f4a]">VoiceCare · Patient information</p>
+        <p className="text-xs font-bold text-[#0b4f4a]">SayVia · Patient information</p>
         <h1 id="voice-title" className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
           {copy.title}
         </h1>
@@ -643,7 +643,7 @@ export function VoiceAssistant() {
                 : isSending
                   ? "Getting a response…"
                   : isSpeaking
-                    ? "VoiceCare is speaking…"
+                    ? "SayVia is speaking…"
                     : "Voice and text are available."}
         </span>
       </div>
@@ -699,7 +699,7 @@ export function VoiceAssistant() {
           aria-live="polite"
           role={reply.kind === "human_help" ? "alert" : undefined}
         >
-          <h2>{reply.kind === "human_help" ? copy.emergencyTitle : "VoiceCare response"}</h2>
+          <h2>{reply.kind === "human_help" ? copy.emergencyTitle : "SayVia response"}</h2>
           <p>{reply.text}</p>
           <div className="voice-actions">
             <button type="button" onClick={() => void playResponse()} disabled={isMuted || isSynthesizing}>

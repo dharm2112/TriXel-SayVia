@@ -134,8 +134,8 @@ export function StaffOverviewView({ onNavigateTab }: StaffOverviewViewProps) {
     <div ref={containerRef} className="space-y-6 animate-in fade-in duration-200">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200/80 shadow-2xs">
         <div>
-          <span className="text-[10px] font-bold uppercase tracking-widest text-teal-800 font-mono block">
-            VoiceCare Operational Intelligence
+          <span className="text-[10px] font-bold uppercase tracking-widest text-[#2A6ACA] font-mono block">
+            SayVia Operational Intelligence
           </span>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight mt-0.5">
             Hospital Clinical Insights

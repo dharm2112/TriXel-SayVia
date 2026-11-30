@@ -23,6 +23,7 @@ import { StaffOverviewView } from "./staff-overview-view";
 import { StaffPatientsView } from "./staff-patients-view";
 import { StaffQueueView } from "./staff-queue-view";
 import { StaffSettingsView } from "./staff-settings-view";
+import { SayViaEmblem } from "@/components/ui/sayvia-logo";
 import { useStaffWorkspace } from "@/app/staff/staff-workspace";
 
 export type StaffTab =
@@ -113,11 +114,11 @@ export function StaffShell() {
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 px-4 text-slate-100">
         <div className="w-full max-w-md p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-teal-600 flex items-center justify-center font-black text-sm text-white">
-              VC
+            <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center p-1 shadow-xs">
+              <SayViaEmblem className="w-8 h-8" />
             </div>
             <div>
-              <h1 className="text-xl font-black text-white">VoiceCare Staff Workspace</h1>
+              <h1 className="text-xl font-black text-white">SayVia Staff Workspace</h1>
               <p className="text-xs text-teal-400 font-mono uppercase tracking-wider">Authentication Required</p>
             </div>
           </div>
@@ -227,11 +228,11 @@ export function StaffShell() {
           {/* Brand Header */}
           <div className="p-6 border-b border-slate-800/80 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-700/20">
-                VC
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-xs">
+                <SayViaEmblem className="w-8 h-8" />
               </div>
               <div>
-                <span className="font-black text-white text-lg tracking-tight block">VoiceCare</span>
+                <span className="font-black text-white text-lg tracking-tight block">SayVia</span>
                 <span className="text-[10px] font-bold uppercase tracking-widest text-teal-400 font-mono">
                   Staff Workspace
                 </span>
@@ -358,7 +359,7 @@ export function StaffShell() {
               </select>
             ) : (
               <span className="text-xs font-bold text-slate-800 px-2 py-1 rounded bg-slate-100">
-                {hospitalName || "VoiceCare Main Hospital"}
+                {hospitalName || "SayVia Main Hospital"}
               </span>
             )}
             <button

@@ -359,7 +359,7 @@ export function KioskHome({
       kind: "answer",
       text: welcomeText,
       language,
-      source: "VoiceCare Welcome",
+      source: "SayVia Welcome",
     };
     setAssistantReply(welcomeReply);
     void playSynthesizedReply(welcomeReply, sessionGenerationRef.current);
@@ -551,7 +551,7 @@ export function KioskHome({
         <div className="relative z-10 max-w-3xl mx-auto flex flex-col items-center">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#0d2927] border border-[#1a4d48] text-teal-200 text-xs font-semibold mb-3">
             <Sparkles className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
-            <span>VoiceCare Multilingual Assistant · English · हिन्दी · ગુજરાતી</span>
+            <span>SayVia Multilingual Assistant · English · हिन्दी · ગુજરાતી</span>
           </div>
 
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
@@ -697,7 +697,7 @@ export function KioskHome({
                 <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200">
                   {assistantReply.kind === "human_help"
                     ? "Urgent Human Assistance"
-                    : "VoiceCare Response"}
+                    : "SayVia Response"}
                 </span>
                 {assistantReply.source && (
                   <span className="text-[10px] font-bold text-teal-300 uppercase tracking-widest font-mono">
@@ -974,7 +974,7 @@ export function KioskHome({
         </div>
       </div>
 
-      {/* How VoiceCare Works & Privacy (Grounded in real capabilities) */}
+      {/* How SayVia Works & Privacy (Grounded in real capabilities) */}
       <section aria-label="Hospital Voice Assistant Capabilities" className="grid md:grid-cols-3 gap-4">
         <div className="p-5 rounded-[16px] bg-white border border-slate-200 space-y-1.5">
           <h3 className="text-base font-extrabold text-slate-900">1. Speak in Your Language</h3>
@@ -991,7 +991,7 @@ export function KioskHome({
         <div className="p-5 rounded-[16px] bg-white border border-slate-200 space-y-1.5">
           <h3 className="text-base font-extrabold text-slate-900">3. Doctor Room &amp; Safety First</h3>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-            Ask for any doctor&apos;s room or directions, or trigger emergency 112 guidance immediately. VoiceCare never diagnoses or stores raw audio.
+            Ask for any doctor&apos;s room or directions, or trigger emergency 112 guidance immediately. SayVia never diagnoses or stores raw audio.
           </p>
         </div>
       </section>

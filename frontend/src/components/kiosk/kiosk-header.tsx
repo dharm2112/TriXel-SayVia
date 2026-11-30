@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Activity, Clock, Globe, ShieldAlert, UserCheck } from "lucide-react";
+import { Clock, Globe, ShieldAlert, UserCheck } from "lucide-react";
+import { SayViaEmblem } from "@/components/ui/sayvia-logo";
 import { TRANSLATIONS } from "@/lib/i18n";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "@/lib/voice";
 
@@ -48,17 +49,17 @@ export function KioskHeader({
           type="button"
           className="vc-pressable flex items-center gap-3.5 cursor-pointer group select-none text-left bg-transparent border-0 p-0 rounded-[12px]"
           onClick={onHomeClick}
-          aria-label="VoiceCare Home"
+          aria-label="SayVia Home"
         >
-          <span className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#0b4f4a] text-white group-hover:bg-[#093e3a]">
-            <Activity className="w-5 h-5 text-teal-200 stroke-[2.2]" aria-hidden="true" />
+          <span className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#E8F0FC] border border-[#C2D5F2] group-hover:bg-[#DCE8FA] transition-colors">
+            <SayViaEmblem className="w-8 h-8" />
           </span>
           <span className="block">
             <span className="flex items-center gap-2">
-              <span className="text-xl font-extrabold tracking-tight text-slate-900">
-                VoiceCare
+              <span className="text-xl font-extrabold tracking-tight text-[#0B0706]">
+                SayVia
               </span>
-              <span className="hidden sm:inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9]">
+              <span className="hidden sm:inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#E8F0FC] text-[#2A6ACA] border border-[#C2D5F2]">
                 Patient Kiosk
               </span>
             </span>
