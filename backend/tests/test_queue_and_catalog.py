@@ -134,8 +134,28 @@ def test_doctor_and_slot_crud_and_queue_lifecycle(client, create_staff_context, 
         == 409
     )
 
-    # 5. Public queue status lookup
+    # 5. Public queue status lookup: newly booked appointments start as 'scheduled' until check-in
     q_date = start1.astimezone(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    st1_sched = client.get(f"/api/v1/queue/status?appointment_id={b1.json()['appointment_id']}")
+    assert st1_sched.status_code == 200
+    assert st1_sched.json()["status"] == "scheduled"
+
+    # Check in both patients into the active queue
+    ci1 = client.post(
+        f"/api/v1/staff/queue/check-in/{b1.json()['appointment_id']}",
+        headers=headers,
+        cookies=cookies,
+        json={"allow_override": True, "override_reason": "Walk-in test check-in"},
+    )
+    assert ci1.status_code == 200, ci1.text
+    ci2 = client.post(
+        f"/api/v1/staff/queue/check-in/{b2.json()['appointment_id']}",
+        headers=headers,
+        cookies=cookies,
+        json={"allow_override": True, "override_reason": "Walk-in test check-in"},
+    )
+    assert ci2.status_code == 200, ci2.text
+
     st1 = client.get(f"/api/v1/queue/status?appointment_id={b1.json()['appointment_id']}")
     st2 = client.get(f"/api/v1/queue/status?appointment_id={b2.json()['appointment_id']}")
     assert st1.status_code == 200 and st2.status_code == 200

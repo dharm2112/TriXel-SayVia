@@ -315,6 +315,7 @@ async def submit_voice_turn(
                 llm_provider=llm,
                 booking_state=voice_session.booking_state if voice_session is not None else None,
                 has_voice_session=voice_session is not None,
+                voice_session_id=voice_session.session_id if voice_session is not None else None,
             )
         if voice_session is not None:
             record_voice_exchange(

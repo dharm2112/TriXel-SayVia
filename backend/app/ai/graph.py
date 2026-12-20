@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
@@ -99,6 +100,7 @@ async def run_voice_turn_graph(
     llm_provider: LLMProvider | None = None,
     booking_state: dict[str, Any] | None = None,
     has_voice_session: bool = False,
+    voice_session_id: UUID | None = None,
 ) -> tuple[AssistantTurnResult, dict[str, Any] | None]:
     """Execute a single isolated voice turn through the compiled LangGraph workflow."""
     initial_state: VoiceGraphState = {
@@ -107,6 +109,7 @@ async def run_voice_turn_graph(
         "history": list(history),
         "booking_state": dict(booking_state) if booking_state is not None else None,
         "has_voice_session": has_voice_session,
+        "voice_session_id": voice_session_id,
     }
     final_state = await voice_graph.ainvoke(
         initial_state,

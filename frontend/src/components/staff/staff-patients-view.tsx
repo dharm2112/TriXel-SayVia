@@ -276,7 +276,7 @@ export function StaffPatientsView() {
                       {p.patient_id.length > 16 ? `${p.patient_id.slice(0, 13)}…` : p.patient_id}
                     </td>
                     <td className="py-4 px-6 font-bold text-slate-900">{p.full_name}</td>
-                    <td className="py-4 px-6 text-slate-600">{p.date_of_birth}</td>
+                    <td className="py-4 px-6 text-slate-600">{p.date_of_birth ?? "Not recorded"}</td>
                     <td className="py-4 px-6 font-mono text-slate-600">{p.masked_mobile_number}</td>
                     <td className="py-4 px-6">
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -463,7 +463,7 @@ export function StaffPatientsView() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-semibold">Date of Birth:</span>
-                  <span className="font-semibold text-slate-800">{selectedPatient.date_of_birth}</span>
+                  <span className="font-semibold text-slate-800">{selectedPatient.date_of_birth ?? "Not recorded"}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-semibold">Unmasked Mobile:</span>

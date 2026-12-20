@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AudioWaveform } from "@/components/voice/audio-waveform";
 import { type AssistantVisualState, VoiceSphere3D } from "@/components/voice/voice-sphere-3d";
@@ -558,13 +559,13 @@ export function VoiceAssistant() {
       aria-labelledby="voice-title"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-        <a
+        <Link
           href="/"
           className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-[#2A6ACA] transition-colors"
         >
           <span aria-hidden="true">←</span>
           <span>Back to SayVia</span>
-        </a>
+        </Link>
         <a
           href="/kiosk"
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EFF2F5] hover:bg-[#E2E8F0] text-xs font-semibold text-[#0B0706] transition-colors"

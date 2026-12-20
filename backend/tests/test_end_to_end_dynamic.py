@@ -79,10 +79,20 @@ def test_e2e_two_patients_queue_lifecycle_cancel_and_metrics(
     apt2_id = r_done2["booking_metadata"]["last_appointment_id"]
     assert token2 == "A-102"
 
-    # Test Case 3: Staff queue management (call next -> serving -> complete -> call next A-102)
+    # Test Case 3: Staff queue management (check in -> call next -> serving -> complete -> call next A-102)
     pub_before = client.get("/api/v1/queue/status?token_number=A-101")
     assert pub_before.status_code == 200
+    assert pub_before.json()["status"] == "scheduled"
     q_date = pub_before.json()["queue_date"]
+
+    for aid in (apt1_id, apt2_id):
+        ci = client.post(
+            f"/api/v1/staff/queue/check-in/{aid}",
+            headers=headers,
+            cookies=cookies,
+            json={"allow_override": True, "override_reason": "E2E arrival"},
+        )
+        assert ci.status_code == 200, ci.text
 
     call1 = client.post(
         "/api/v1/staff/queue/call-next",

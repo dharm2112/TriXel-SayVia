@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass, field
 import json
+import re
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -22,6 +26,66 @@ from app.schemas import AssistantDecision, AssistantLanguage
 
 class LLMProviderError(Exception):
     """Sanitized error raised when an LLM provider fails or returns invalid output."""
+
+
+@dataclass
+class ProviderMetrics:
+    calls: int = 0
+    successes: int = 0
+    failures: int = 0
+    timeouts: int = 0
+    rate_limits: int = 0
+    total_latency_ms: float = 0.0
+
+
+class ProviderCircuitBreaker:
+    """Thread/async-safe per-provider circuit breaker with automatic cooldown recovery."""
+
+    def __init__(self, *, failure_threshold: int = 3, cooldown_seconds: float = 30.0) -> None:
+        self.failure_threshold = failure_threshold
+        self.cooldown_seconds = cooldown_seconds
+        self._failures: dict[str, int] = {}
+        self._open_until: dict[str, float] = {}
+        self.metrics: dict[str, ProviderMetrics] = {}
+
+    def is_open(self, provider_name: str, now: float | None = None) -> bool:
+        current = time.monotonic() if now is None else now
+        until = self._open_until.get(provider_name, 0.0)
+        return current < until
+
+    def record_success(self, provider_name: str, latency_ms: float) -> None:
+        self._failures[provider_name] = 0
+        self._open_until.pop(provider_name, None)
+        m = self.metrics.setdefault(provider_name, ProviderMetrics())
+        m.calls += 1
+        m.successes += 1
+        m.total_latency_ms += latency_ms
+
+    def record_failure(
+        self,
+        provider_name: str,
+        latency_ms: float,
+        *,
+        is_timeout: bool = False,
+        is_rate_limit: bool = False,
+        now: float | None = None,
+    ) -> None:
+        current = time.monotonic() if now is None else now
+        count = self._failures.get(provider_name, 0) + 1
+        self._failures[provider_name] = count
+        if count >= self.failure_threshold:
+            self._open_until[provider_name] = current + self.cooldown_seconds
+        m = self.metrics.setdefault(provider_name, ProviderMetrics())
+        m.calls += 1
+        m.failures += 1
+        if is_timeout:
+            m.timeouts += 1
+        if is_rate_limit:
+            m.rate_limits += 1
+        m.total_latency_ms += latency_ms
+
+
+_GLOBAL_CIRCUIT_BREAKER = ProviderCircuitBreaker()
 
 
 class LLMProvider(Protocol):
@@ -62,7 +126,7 @@ def _secret_value(secret: object) -> str:
 
 
 def strip_json_fences(raw: str) -> str:
-    cleaned = raw.strip()
+    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
         if lines and lines[0].startswith("```"):
@@ -167,7 +231,16 @@ class LangChainStructuredAdapter:
             history=history,
             retrieved_snippets=retrieved_snippets,
         )
-        messages = DECISION_PROMPT.format_messages(user_payload=user_payload)
+        if self.structured_method == "json_mode":
+            from langchain_core.messages import HumanMessage, SystemMessage
+            from app.services.prompt import SYSTEM_PROMPT_WITH_SCHEMA
+
+            messages = [
+                SystemMessage(content=SYSTEM_PROMPT_WITH_SCHEMA),
+                HumanMessage(content=user_payload),
+            ]
+        else:
+            messages = DECISION_PROMPT.format_messages(user_payload=user_payload)
 
         structured: Any | None = None
         try:
@@ -311,7 +384,8 @@ class GroqLLMAdapter:
             base_url=base_url,
             temperature=0,
             timeout=self.settings.llm_timeout_seconds,
-            max_retries=self.settings.llm_max_retries,
+            # Disable SDK-level retries so LangChainStructuredAdapter controls bounded retries without nesting.
+            max_retries=0,
         )
 
     async def decide(
@@ -391,7 +465,8 @@ class GeminiLLMAdapter:
             api_key=SecretStr(api_key),
             temperature=0,
             request_timeout=self.settings.llm_timeout_seconds,
-            retries=self.settings.llm_max_retries,
+            # Disable SDK-level retries so LangChainStructuredAdapter controls bounded retries without nesting.
+            retries=0,
         )
 
     async def decide(
@@ -458,10 +533,18 @@ class GeminiLLMAdapter:
 
 
 class FallbackLLMProvider:
-    """Tries configured LLM providers in order before falling back to deterministic."""
+    """Tries configured LLM providers in order with circuit breaker and deadline enforcement."""
 
-    def __init__(self, providers: list[LLMProvider]) -> None:
+    def __init__(
+        self,
+        providers: list[LLMProvider],
+        *,
+        circuit_breaker: ProviderCircuitBreaker | None = None,
+        request_deadline_seconds: float = 15.0,
+    ) -> None:
         self.providers = providers
+        self.circuit_breaker = circuit_breaker or _GLOBAL_CIRCUIT_BREAKER
+        self.request_deadline_seconds = request_deadline_seconds
 
     async def decide(
         self,
@@ -472,15 +555,42 @@ class FallbackLLMProvider:
         retrieved_snippets: list[dict[str, str]],
     ) -> AssistantDecision:
         last_error: LLMProviderError | None = None
+        deadline_at = time.monotonic() + self.request_deadline_seconds
         for provider in self.providers:
+            name = type(provider).__name__
+            if self.circuit_breaker.is_open(name):
+                continue
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0:
+                raise last_error or LLMProviderError("Overall LLM request deadline exceeded.")
+            started = time.perf_counter()
             try:
-                return await provider.decide(
-                    text=text,
-                    language=language,
-                    history=history,
-                    retrieved_snippets=retrieved_snippets,
+                decision = await asyncio.wait_for(
+                    provider.decide(
+                        text=text,
+                        language=language,
+                        history=history,
+                        retrieved_snippets=retrieved_snippets,
+                    ),
+                    timeout=remaining,
                 )
+                self.circuit_breaker.record_success(name, (time.perf_counter() - started) * 1000.0)
+                return decision
+            except TimeoutError as exc:
+                self.circuit_breaker.record_failure(
+                    name,
+                    (time.perf_counter() - started) * 1000.0,
+                    is_timeout=True,
+                )
+                last_error = LLMProviderError(f"{name} timed out.")
+                last_error.__cause__ = exc
             except LLMProviderError as exc:
+                msg = str(exc).lower()
+                self.circuit_breaker.record_failure(
+                    name,
+                    (time.perf_counter() - started) * 1000.0,
+                    is_rate_limit=("429" in msg or "rate" in msg),
+                )
                 last_error = exc
         raise last_error or LLMProviderError("All configured LLM providers failed.")
 

@@ -111,3 +111,39 @@ def test_invalid_wav_falls_back_to_original_bytes() -> None:
     result = preprocess_wav_audio(raw, get_settings())
     assert result.preprocessed is False
     assert result.wav_bytes == raw
+
+
+def test_low_volume_clipped_and_numeric_speech_edge_cases() -> None:
+    sr = 16000
+    settings = get_settings()
+
+    # 1. Low-volume speech (~ -32 dBFS) must be detected and safely normalized without clipping
+    t = np.linspace(0, 0.8, int(sr * 0.8), endpoint=False, dtype=np.float32)
+    low_vol = np.zeros_like(t)
+    mask = (t >= 0.2) & (t <= 0.6)
+    low_vol[mask] = 0.025 * np.sin(2 * np.pi * 450 * t[mask])
+    res_low = preprocess_wav_audio(_make_wav_bytes(low_vol, sr), settings)
+    assert res_low.preprocessed is True
+    assert res_low.speech_detected is True
+    with wave.open(io.BytesIO(res_low.wav_bytes), "rb") as w:
+        out_low = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    assert float(np.max(np.abs(out_low))) <= 1.0
+    assert float(np.max(np.abs(out_low))) > 0.05
+
+    # 2. Clipped microphone input (+/- 1.0) must not overflow/wraparound
+    clipped = np.zeros_like(t)
+    clipped[mask] = np.clip(1.8 * np.sin(2 * np.pi * 400 * t[mask]), -1.0, 1.0)
+    res_clip = preprocess_wav_audio(_make_wav_bytes(clipped, sr), settings)
+    assert res_clip.preprocessed is True
+    assert res_clip.speech_detected is True
+
+    # 3. Numeric/digit sequence bursts ("9-8-7") with inter-digit pauses must be preserved
+    t_num = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    digits = np.zeros_like(t_num)
+    for start_s, end_s in ((0.1, 0.22), (0.35, 0.47), (0.6, 0.72)):
+        m = (t_num >= start_s) & (t_num <= end_s)
+        digits[m] = 0.35 * np.sin(2 * np.pi * 520 * t_num[m])
+    res_num = preprocess_wav_audio(_make_wav_bytes(digits, sr), settings)
+    assert res_num.preprocessed is True
+    assert res_num.duration_ms >= 500
+    assert res_num.latency_ms < 2000.0

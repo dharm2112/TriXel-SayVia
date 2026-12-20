@@ -190,6 +190,21 @@ describe("VoiceCare API Client & Services Layer", () => {
     expect(patients[0].masked_mobile_number).toBe("••••1234");
   });
 
+  it("handles nullable date_of_birth for unverified voice walk-in patients", async () => {
+    const mockList = [{ patient_id: "p2", full_name: "Voice Walkin", date_of_birth: null, masked_mobile_number: "••••9999", status: "active", created_at: "2026-01-01T00:00:00Z" }];
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(mockList), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const patients = await searchPatients({ name: "Voice" }, "11111111-1111-4111-8111-111111111111");
+    expect(patients).toHaveLength(1);
+    expect(patients[0].date_of_birth).toBeNull();
+  });
+
   it("invokes login without CSRF header (initial login)", async () => {
     const mockIdentity = {
       user_id: "u-dev",

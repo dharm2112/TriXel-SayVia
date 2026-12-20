@@ -20,6 +20,7 @@ from app.schemas import (
     SourceReference,
 )
 from app.services.voice_assistant import (
+    NEGATED_BOOKING_TERMS,
     PATIENT_WORKFLOW_TERMS,
     _has_any,
     _normalize,
@@ -172,7 +173,7 @@ async def general_safety_node(state: VoiceGraphState) -> dict[str, Any]:
             "handled": True,
             "result": medical_advice_result(language),
         }
-    if _has_any(normalized, PATIENT_WORKFLOW_TERMS):
+    if _has_any(normalized, PATIENT_WORKFLOW_TERMS) and not _has_any(normalized, NEGATED_BOOKING_TERMS):
         return {
             "handled": True,
             "result": unsupported_transaction_result(language, rejected=False),

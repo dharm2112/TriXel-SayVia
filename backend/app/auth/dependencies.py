@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth.permissions import ROLE_PERMISSIONS, StaffRole
 from app.auth.sessions import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
 from app.db import get_db
-from app.models import Hospital, HospitalMembership, StaffSession, StaffUser
+from app.models import Department, Doctor, DoctorStaffAssignment, Hospital, HospitalMembership, StaffSession, StaffUser
 from app.services.audit import record_audit_event
 
 
@@ -175,3 +175,89 @@ def require_permission(permission: str) -> Callable[..., StaffContext]:
         return context
 
     return permission_dependency
+
+
+@dataclass(frozen=True)
+class DoctorContext:
+    staff: StaffContext
+    doctor: Doctor
+    department: Department
+    assignment: DoctorStaffAssignment
+
+
+def require_doctor_context(permission: str = "clinical:read") -> Callable[..., DoctorContext]:
+    """Resolve authenticated doctor identity server-side via active hospital DoctorStaffAssignment."""
+
+    def doctor_dependency(
+        context: StaffContext = Depends(require_permission(permission)),
+        db: Session = Depends(get_db),
+    ) -> DoctorContext:
+        if context.membership.role != StaffRole.DOCTOR.value:
+            record_audit_event(
+                db,
+                "authorization.denied",
+                "failure",
+                hospital_id=context.hospital.hospital_id,
+                actor_user_id=context.user.user_id,
+                reason_code="DOCTOR_ROLE_REQUIRED",
+            )
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "DOCTOR_ACCESS_REQUIRED", "message": "Doctor clinical role is required."},
+            )
+
+        assignment = db.scalar(
+            select(DoctorStaffAssignment).where(
+                DoctorStaffAssignment.hospital_id == context.hospital.hospital_id,
+                DoctorStaffAssignment.user_id == context.user.user_id,
+                DoctorStaffAssignment.is_active.is_(True),
+            )
+        )
+        if assignment is None:
+            record_audit_event(
+                db,
+                "authorization.denied",
+                "failure",
+                hospital_id=context.hospital.hospital_id,
+                actor_user_id=context.user.user_id,
+                reason_code="DOCTOR_MAPPING_MISSING",
+            )
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "DOCTOR_MAPPING_REQUIRED", "message": "Your staff account is not linked to an active doctor directory profile in this hospital."},
+            )
+
+        doctor = db.scalar(
+            select(Doctor).where(
+                Doctor.hospital_id == context.hospital.hospital_id,
+                Doctor.doctor_id == assignment.doctor_id,
+                Doctor.is_active.is_(True),
+            )
+        )
+        if doctor is None:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "DOCTOR_INACTIVE", "message": "Doctor directory profile is inactive."},
+            )
+
+        department = db.scalar(
+            select(Department).where(
+                Department.hospital_id == context.hospital.hospital_id,
+                Department.department_id == doctor.department_id,
+                Department.is_active.is_(True),
+            )
+        )
+        if department is None:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "DEPARTMENT_INACTIVE", "message": "Assigned department is inactive."},
+            )
+
+        return DoctorContext(
+            staff=context,
+            doctor=doctor,
+            department=department,
+            assignment=assignment,
+        )
+
+    return doctor_dependency

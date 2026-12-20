@@ -135,7 +135,7 @@ export default function PatientsPage() {
               <article className="content-card" key={patient.patient_id}>
                 <h3>{patient.full_name}</h3>
                 <p>Patient ID: <code>{patient.patient_id}</code></p>
-                <p>Date of birth: {patient.date_of_birth}</p>
+                <p>Date of birth: {patient.date_of_birth ?? "Not recorded"}</p>
                 <p>Mobile: {patient.masked_mobile_number}</p>
                 <Link href={`/staff/patients/${patient.patient_id}`}>Open profile</Link>
               </article>

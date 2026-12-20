@@ -1,41 +1,319 @@
+"""Hospital, doctor, and private-tracking WebSocket manager with single-use tickets and PG LISTEN/NOTIFY."""
+
+from __future__ import annotations
+
+import asyncio
 from collections import defaultdict
-from threading import Lock
-from uuid import UUID
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import logging
+import secrets
+from threading import Event as ThreadEvent, Lock, Thread
+from uuid import UUID, uuid4
 
 from fastapi import WebSocket
+from sqlalchemy import delete, update
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+PG_QUEUE_CHANNEL = "sayvia_queue_events"
+
+
+@dataclass
+class WsTicketRecord:
+    hospital_id: UUID
+    appointment_id: UUID
+    doctor_id: UUID | None
+    expires_at: datetime
+
+
+class WsTicketStore:
+    """Short-lived, single-use WebSocket ticket store (avoids putting session tokens in URLs)."""
+
+    def __init__(self, ttl_seconds: int = 60) -> None:
+        self._ttl = timedelta(seconds=ttl_seconds)
+        self._tickets: dict[str, WsTicketRecord] = {}
+        self._lock = Lock()
+
+    def issue(
+        self,
+        *,
+        hospital_id: UUID,
+        appointment_id: UUID,
+        doctor_id: UUID | None = None,
+    ) -> str:
+        now = datetime.now(timezone.utc)
+        ticket = secrets.token_urlsafe(24)
+        with self._lock:
+            expired = [k for k, v in self._tickets.items() if v.expires_at <= now]
+            for k in expired:
+                self._tickets.pop(k, None)
+            self._tickets[ticket] = WsTicketRecord(
+                hospital_id=hospital_id,
+                appointment_id=appointment_id,
+                doctor_id=doctor_id,
+                expires_at=now + self._ttl,
+            )
+        return ticket
+
+    def consume(self, ticket: str, *, hospital_id: UUID | None = None) -> WsTicketRecord | None:
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            rec = self._tickets.pop(ticket.strip(), None)
+        if rec is None or rec.expires_at <= now:
+            return None
+        if hospital_id is not None and rec.hospital_id != hospital_id:
+            return None
+        return rec
+
+
+ws_ticket_store = WsTicketStore()
+
+
+def issue_db_ws_ticket(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    appointment_id: UUID,
+    doctor_id: UUID | None = None,
+    ttl_seconds: int = 60,
+) -> str:
+    """Issue a DB-backed, single-use, cross-instance WebSocket ticket."""
+    from app.models import WebSocketTicket
+
+    now = datetime.now(timezone.utc)
+    raw = secrets.token_urlsafe(24)
+    ticket_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    # Opportunistic cleanup of expired tickets
+    db.execute(delete(WebSocketTicket).where(WebSocketTicket.expires_at <= now))
+    db.add(
+        WebSocketTicket(
+            ticket_id=uuid4(),
+            hospital_id=hospital_id,
+            appointment_id=appointment_id,
+            doctor_id=doctor_id,
+            ticket_hash=ticket_hash,
+            expires_at=now + timedelta(seconds=ttl_seconds),
+        )
+    )
+    db.commit()
+    return raw
+
+
+def consume_db_ws_ticket(
+    db: Session,
+    raw_ticket: str,
+    *,
+    hospital_id: UUID | None = None,
+) -> WsTicketRecord | None:
+    """Atomically consume a single-use WebSocket ticket across any backend instance."""
+    from app.models import WebSocketTicket
+
+    cleaned = raw_ticket.strip()
+    if not cleaned:
+        return None
+    now = datetime.now(timezone.utc)
+    ticket_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+    stmt = (
+        update(WebSocketTicket)
+        .where(
+            WebSocketTicket.ticket_hash == ticket_hash,
+            WebSocketTicket.consumed_at.is_(None),
+            WebSocketTicket.expires_at > now,
+        )
+        .values(consumed_at=now)
+        .returning(
+            WebSocketTicket.hospital_id,
+            WebSocketTicket.appointment_id,
+            WebSocketTicket.doctor_id,
+            WebSocketTicket.expires_at,
+        )
+    )
+    if hospital_id is not None:
+        stmt = stmt.where(WebSocketTicket.hospital_id == hospital_id)
+    row = db.execute(stmt).one_or_none()
+    db.commit()
+    if row is None:
+        return None
+    return WsTicketRecord(
+        hospital_id=row[0],
+        appointment_id=row[1],
+        doctor_id=row[2],
+        expires_at=row[3],
+    )
+
+
+@dataclass(eq=False)
+class _Subscriber:
+    websocket: WebSocket
+    doctor_id: UUID | None = None
+    appointment_id: UUID | None = None
 
 
 class QueueConnectionManager:
-    """Manages active WebSocket subscribers grouped by hospital_id."""
+    """Manages active WebSocket subscribers and cross-instance PostgreSQL LISTEN/NOTIFY sync."""
 
     def __init__(self) -> None:
-        self._connections: dict[UUID, set[WebSocket]] = defaultdict(set)
+        self._connections: dict[UUID, set[_Subscriber]] = defaultdict(set)
         self._lock = Lock()
+        self._seq = 0
+        self._pg_dsn: str | None = None
+        self._listener_thread: Thread | None = None
+        self._listener_active = False
+        self._stop_thread_event: ThreadEvent | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
-    async def connect(self, hospital_id: UUID, websocket: WebSocket) -> None:
+    def configure_postgres_sync(self, database_url: str | None) -> None:
+        if not database_url or "sqlite" in database_url.lower():
+            self._pg_dsn = None
+            return
+        dsn = database_url.replace("postgresql+psycopg://", "postgresql://").replace(
+            "postgres+psycopg://", "postgresql://"
+        )
+        self._pg_dsn = dsn
+
+    async def start_listener(self) -> None:
+        if not self._pg_dsn or self._listener_thread is not None:
+            return
+        self._loop = asyncio.get_running_loop()
+        self._stop_thread_event = ThreadEvent()
+        self._listener_thread = Thread(target=self._pg_listen_thread, daemon=True)
+        self._listener_thread.start()
+
+    async def stop_listener(self) -> None:
+        if self._stop_thread_event is not None:
+            self._stop_thread_event.set()
+        if self._listener_thread is not None:
+            self._listener_thread.join(timeout=2.0)
+            self._listener_thread = None
+        self._listener_active = False
+
+    def _pg_listen_thread(self) -> None:
+        import psycopg
+
+        backoff = 1.0
+        while self._stop_thread_event is not None and not self._stop_thread_event.is_set():
+            try:
+                assert self._pg_dsn is not None
+                with psycopg.connect(self._pg_dsn, autocommit=True) as conn:
+                    conn.execute(f"LISTEN {PG_QUEUE_CHANNEL}")
+                    self._listener_active = True
+                    backoff = 1.0
+                    while not self._stop_thread_event.is_set():
+                        for notify in conn.notifies(timeout=0.5):
+                            if self._stop_thread_event.is_set():
+                                break
+                            try:
+                                envelope = json.loads(notify.payload)
+                                hosp = UUID(envelope["hospital_id"])
+                                doc = UUID(envelope["doctor_id"]) if envelope.get("doctor_id") else None
+                                appt = UUID(envelope["appointment_id"]) if envelope.get("appointment_id") else None
+                                payload = envelope["payload"]
+                                if self._loop is not None and not self._loop.is_closed():
+                                    asyncio.run_coroutine_threadsafe(
+                                        self._dispatch_local(hosp, payload, doctor_id=doc, appointment_id=appt),
+                                        self._loop,
+                                    )
+                            except Exception:
+                                logger.warning("Malformed PG queue notification payload ignored")
+            except Exception as exc:
+                self._listener_active = False
+                if self._stop_thread_event is not None and self._stop_thread_event.is_set():
+                    break
+                logger.warning("PG LISTEN/NOTIFY disconnected (%s); retrying in %.1fs", type(exc).__name__, backoff)
+                self._stop_thread_event.wait(backoff)
+                backoff = min(15.0, backoff * 2.0)
+
+    async def connect(
+        self,
+        hospital_id: UUID,
+        websocket: WebSocket,
+        *,
+        doctor_id: UUID | None = None,
+        appointment_id: UUID | None = None,
+    ) -> _Subscriber:
         await websocket.accept()
+        sub = _Subscriber(websocket=websocket, doctor_id=doctor_id, appointment_id=appointment_id)
         with self._lock:
-            self._connections[hospital_id].add(websocket)
+            self._connections[hospital_id].add(sub)
+        return sub
 
     def disconnect(self, hospital_id: UUID, websocket: WebSocket) -> None:
         with self._lock:
-            sockets = self._connections.get(hospital_id)
-            if sockets is not None:
-                sockets.discard(websocket)
-                if not sockets:
+            subs = self._connections.get(hospital_id)
+            if subs is not None:
+                to_remove = [s for s in subs if s.websocket is websocket]
+                for s in to_remove:
+                    subs.discard(s)
+                if not subs:
                     self._connections.pop(hospital_id, None)
 
-    async def broadcast(self, hospital_id: UUID, payload: dict[str, object]) -> None:
+    async def _dispatch_local(
+        self,
+        hospital_id: UUID,
+        payload: dict[str, object],
+        *,
+        doctor_id: UUID | None = None,
+        appointment_id: UUID | None = None,
+    ) -> None:
         with self._lock:
+            self._seq += 1
+            seq = self._seq
             targets = list(self._connections.get(hospital_id, ()))
+
+        enriched = {
+            **payload,
+            "seq": seq,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
         stale: list[WebSocket] = []
-        for ws in targets:
+        for sub in targets:
+            if sub.appointment_id is not None and appointment_id is not None and sub.appointment_id != appointment_id:
+                continue
+            if sub.doctor_id is not None and doctor_id is not None and sub.doctor_id != doctor_id:
+                continue
             try:
-                await ws.send_json(payload)
+                await sub.websocket.send_json(enriched)
             except Exception:
-                stale.append(ws)
+                stale.append(sub.websocket)
         for ws in stale:
             self.disconnect(hospital_id, ws)
+
+    async def broadcast(
+        self,
+        hospital_id: UUID,
+        payload: dict[str, object],
+        *,
+        doctor_id: UUID | None = None,
+        appointment_id: UUID | None = None,
+    ) -> None:
+        if self._pg_dsn:
+            try:
+                import psycopg
+
+                envelope = json.dumps(
+                    {
+                        "hospital_id": str(hospital_id),
+                        "doctor_id": str(doctor_id) if doctor_id else None,
+                        "appointment_id": str(appointment_id) if appointment_id else None,
+                        "payload": payload,
+                    }
+                )
+
+                def _send_notify() -> None:
+                    assert self._pg_dsn is not None
+                    with psycopg.connect(self._pg_dsn, autocommit=True) as conn:
+                        conn.execute(f"SELECT pg_notify('{PG_QUEUE_CHANNEL}', %s)", (envelope,))
+
+                await asyncio.to_thread(_send_notify)
+                if self._listener_active:
+                    return
+            except Exception as exc:
+                logger.warning("PG NOTIFY failed (%s); falling back to local dispatch", type(exc).__name__)
+
+        await self._dispatch_local(hospital_id, payload, doctor_id=doctor_id, appointment_id=appointment_id)
 
 
 queue_ws_manager = QueueConnectionManager()

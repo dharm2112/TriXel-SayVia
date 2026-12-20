@@ -300,6 +300,14 @@ export function StaffShell() {
           </div>
 
           <div className="space-y-1">
+            {hasPermission("clinical:read") && (
+              <Link
+                href="/staff/doctor"
+                className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-teal-300 hover:text-white hover:bg-slate-900 transition-colors"
+              >
+                <span>Open Doctor Workspace →</span>
+              </Link>
+            )}
             {hasPermission("patients:read") && (
               <Link
                 href="/staff/patients"

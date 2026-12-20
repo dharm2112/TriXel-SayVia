@@ -24,6 +24,7 @@ async def booking_queue_node(state: VoiceGraphState, config: RunnableConfig) -> 
         db=db,
         settings=settings,
         current_state=state.get("booking_state"),
+        voice_session_id=state.get("voice_session_id"),
     )
     if handled is None:
         return {"handled": False}

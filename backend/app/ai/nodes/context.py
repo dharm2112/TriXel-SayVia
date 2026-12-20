@@ -8,7 +8,7 @@ from app.ai.state import VoiceGraphState
 from app.services.question_engine import build_contextual_query, extract_conversation_context
 from app.services.voice_assistant import _has_any
 
-_GREETING_TERMS = ("hello", "hi ", "good morning", "namaste", "नमस्ते", "હેલો")
+_GREETING_TERMS = ("hello", "hi ", "good morning", "namaste", "नमस्ते", "હેલો", "નમસ્કાર")
 _CONFIRMATION_OR_ACK_EXACT = frozenset(
     {
         "hi",

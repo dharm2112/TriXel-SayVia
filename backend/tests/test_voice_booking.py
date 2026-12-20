@@ -95,7 +95,7 @@ def test_end_to_end_voice_booking_and_queue_multilingual(
     assert queue_resp["execution_status"] == "executed"
     q_meta = queue_resp["booking_metadata"]["queue_status"]
     assert q_meta["token_number"] == meta["last_token_number"]
-    assert q_meta["status"] == "waiting"
+    assert q_meta["status"] == "scheduled"
 
     # Emergency mid-booking must still trigger 112 pre-gate immediately
     tok2 = _create_voice_session(client, language)

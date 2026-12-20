@@ -78,6 +78,24 @@ class Settings(BaseSettings):
     audio_vad_min_speech_ms: int = Field(default=120, ge=20, le=2000)
     audio_target_peak_dbfs: float = Field(default=-3.0, ge=-12.0, le=-0.5)
 
+    # Phase 2: Queue, Tracking & Email Notification settings
+    email_provider: Literal["local", "resend"] = "local"
+    resend_api_key: SecretStr | None = None
+    resend_base_url: str = "https://api.resend.com"
+    email_from_address: str = "SayVia Hospital <noreply@sayvia.local>"
+    tracking_base_url: str = "http://localhost:3000/track"
+    queue_default_consult_minutes: int = Field(default=10, ge=2, le=120)
+    queue_checkin_window_minutes: int = Field(default=120, ge=15, le=720)
+    queue_checkin_late_grace_minutes: int = Field(default=30, ge=0, le=240)
+    near_turn_threshold: int = Field(default=2, ge=0, le=10)
+    email_webhook_secret: SecretStr | None = None
+
+    # Phase 4: Clinical Dictation & Digital Prescription settings
+    clinical_ai_enabled: bool = True
+    clinical_max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    clinical_max_audio_seconds: int = Field(default=180, ge=10, le=600)
+    prescription_issuance_enabled: bool = True
+
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":
         if self.session_secret is None or len(self.session_secret) < 32:

@@ -2,9 +2,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import StaffContext, require_permission
@@ -28,7 +27,17 @@ from app.schemas import (
     DoctorOption,
 )
 from app.services.audit import record_audit_event
-from app.services.queue import allocate_queue_entry, get_public_queue_snapshot
+from pydantic import BaseModel, ConfigDict
+from app.services.booking import (
+    BookingConflictError,
+    BookingNotFoundError,
+    BookingValidationError,
+    book_appointment_atomic,
+    get_eligible_available_slots,
+    reschedule_appointment_atomic,
+)
+from app.services.tracking import rotate_tracking_credential
+from app.services.queue import get_public_queue_snapshot, update_queue_entry_status
 from app.services.ws_queue import queue_ws_manager
 
 router = APIRouter(prefix="/staff", tags=["staff appointments"])
@@ -101,16 +110,6 @@ def _record_booking_conflict(
         hospital_id=context.hospital.hospital_id,
         actor_user_id=context.user.user_id,
         reason_code=reason_code,
-    )
-
-
-def _is_active_slot_conflict(exc: IntegrityError) -> bool:
-    constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-    if constraint_name == "uq_appointments_active_slot":
-        return True
-    return (
-        "uq_appointments_active_slot" in str(exc.orig)
-        or "UNIQUE constraint failed: appointments.slot_id" in str(exc.orig)
     )
 
 
@@ -189,34 +188,15 @@ def list_available_slots(
     local_end = local_start + timedelta(days=1)
     start_utc = local_start.astimezone(timezone.utc)
     end_utc = local_end.astimezone(timezone.utc)
-    statement = (
-        select(AppointmentSlot, Doctor, Department.name)
-        .join(
-            Doctor,
-            (Doctor.hospital_id == AppointmentSlot.hospital_id)
-            & (Doctor.doctor_id == AppointmentSlot.doctor_id),
-        )
-        .join(
-            Department,
-            (Department.hospital_id == Doctor.hospital_id)
-            & (Department.department_id == Doctor.department_id),
-        )
-        .where(
-            AppointmentSlot.hospital_id == context.hospital.hospital_id,
-            AppointmentSlot.status == "available",
-            AppointmentSlot.starts_at >= start_utc,
-            AppointmentSlot.starts_at < end_utc,
-            AppointmentSlot.starts_at > datetime.now(timezone.utc),
-            Doctor.is_active.is_(True),
-            Department.is_active.is_(True),
-        )
+    rows = get_eligible_available_slots(
+        db,
+        hospital_id=context.hospital.hospital_id,
+        department_id=department_id,
+        doctor_id=doctor_id,
+        start_utc=start_utc,
+        end_utc=end_utc,
+        limit=100,
     )
-    if department_id is not None:
-        statement = statement.where(Doctor.department_id == department_id)
-    if doctor_id is not None:
-        statement = statement.where(Doctor.doctor_id == doctor_id)
-
-    rows = db.execute(statement.order_by(AppointmentSlot.starts_at).limit(100)).all()
     return [
         AppointmentSlotResponse(
             slot_id=slot.slot_id,
@@ -237,126 +217,41 @@ async def book_appointment(
     body: AppointmentCreateRequest,
     context: StaffContext = Depends(require_permission("appointments:book")),
     db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> AppointmentResponse:
     hospital_id = context.hospital.hospital_id
-    patient = db.scalar(
-        select(Patient)
-        .where(
-            Patient.patient_id == body.patient_id,
-            Patient.hospital_id == hospital_id,
-        )
-        .with_for_update()
-    )
-    if patient is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "PATIENT_NOT_FOUND", "message": "Patient record was not found."},
-        )
-    if patient.status != "active":
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "PATIENT_INACTIVE", "message": "Appointments cannot be booked for an inactive patient."},
-        )
-
-    slot = db.scalar(
-        select(AppointmentSlot)
-        .join(
-            Doctor,
-            (Doctor.hospital_id == AppointmentSlot.hospital_id)
-            & (Doctor.doctor_id == AppointmentSlot.doctor_id),
-        )
-        .join(
-            Department,
-            (Department.hospital_id == Doctor.hospital_id)
-            & (Department.department_id == Doctor.department_id),
-        )
-        .where(
-            AppointmentSlot.slot_id == body.slot_id,
-            AppointmentSlot.hospital_id == hospital_id,
-            AppointmentSlot.doctor_id == body.doctor_id,
-            Doctor.department_id == body.department_id,
-            Doctor.is_active.is_(True),
-            Department.is_active.is_(True),
-        )
-        .with_for_update()
-    )
-    if slot is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "APPOINTMENT_SLOT_NOT_FOUND", "message": "Appointment slot was not found."},
-        )
-    if slot.status != "available" or _as_utc(slot.starts_at) <= datetime.now(timezone.utc):
-        _record_booking_conflict(db, context, "SLOT_UNAVAILABLE")
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "SLOT_UNAVAILABLE", "message": "That appointment time is no longer available."},
-        )
-
-    claim = db.execute(
-        update(AppointmentSlot)
-        .where(
-            AppointmentSlot.hospital_id == hospital_id,
-            AppointmentSlot.slot_id == body.slot_id,
-            AppointmentSlot.status == "available",
-        )
-        .values(status="booked")
-    )
-    if claim.rowcount != 1:
-        db.rollback()
-        _record_booking_conflict(db, context, "SLOT_UNAVAILABLE")
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "SLOT_UNAVAILABLE", "message": "That appointment time is no longer available."},
-        )
-
-    appointment = Appointment(
-        appointment_id=uuid4(),
-        hospital_id=hospital_id,
-        patient_id=patient.patient_id,
-        doctor_id=body.doctor_id,
-        slot_id=slot.slot_id,
-        starts_at=slot.starts_at,
-        ends_at=slot.ends_at,
-        status=AppointmentStatus.SCHEDULED.value,
-        created_by_user_id=context.user.user_id,
-    )
-    db.add(appointment)
     try:
-        db.flush()
-    except IntegrityError as exc:
-        db.rollback()
-        if not _is_active_slot_conflict(exc):
-            raise
-        _record_booking_conflict(db, context, "SLOT_UNAVAILABLE")
+        booking = await book_appointment_atomic(
+            db,
+            hospital_id=hospital_id,
+            patient_id=body.patient_id,
+            department_id=body.department_id,
+            doctor_id=body.doctor_id,
+            slot_id=body.slot_id,
+            scope="staff",
+            actor_user_id=context.user.user_id,
+            initial_status=AppointmentStatus.SCHEDULED.value,
+            idempotency_key=idempotency_key,
+            audit_action="appointment.booked",
+        )
+    except BookingValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except BookingNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except BookingConflictError as exc:
+        _record_booking_conflict(db, context, exc.code)
         raise HTTPException(
             status_code=409,
-            detail={"code": "SLOT_UNAVAILABLE", "message": "That appointment time is no longer available."},
+            detail={"code": exc.code, "message": exc.message},
         ) from exc
 
-    queue_date = _as_utc(slot.starts_at).astimezone(ZoneInfo(context.hospital.timezone)).date()
-    queue_entry = allocate_queue_entry(
-        db,
-        hospital_id=hospital_id,
-        appointment_id=appointment.appointment_id,
-        doctor_id=body.doctor_id,
-        patient_id=patient.patient_id,
-        queue_date=queue_date,
-    )
-    record_audit_event(
-        db,
-        "appointment.booked",
-        "success",
-        hospital_id=hospital_id,
-        actor_user_id=context.user.user_id,
-        target_type="appointment",
-        target_id=appointment.appointment_id,
-        details={"status": AppointmentStatus.SCHEDULED.value, "token_number": queue_entry.token_number},
-        commit=False,
-    )
-    db.commit()
-    snapshot = get_public_queue_snapshot(db, hospital_id=hospital_id, queue_date=queue_date)
-    await queue_ws_manager.broadcast(hospital_id, snapshot)
-    row = _appointment_row(db, hospital_id, appointment.appointment_id)
+    row = _appointment_row(db, hospital_id, booking.appointment.appointment_id)
     if row is None:
         raise HTTPException(
             status_code=500,
@@ -520,8 +415,6 @@ async def cancel_appointment(
             detail={"code": "APPOINTMENT_STATE_CONFLICT", "message": "Appointment availability could not be updated."},
         )
 
-    appointment.status = AppointmentStatus.CANCELLED.value
-    slot.status = "available"
     queue_entry = db.scalar(
         select(QueueEntry).where(
             QueueEntry.hospital_id == hospital_id,
@@ -529,8 +422,15 @@ async def cancel_appointment(
         )
     )
     if queue_entry is not None:
-        queue_entry.status = "cancelled"
-        queue_entry.completed_at = datetime.now(timezone.utc)
+        update_queue_entry_status(
+            db,
+            hospital_id=hospital_id,
+            queue_entry_id=queue_entry.queue_entry_id,
+            new_status="cancelled",
+        )
+    else:
+        appointment.status = AppointmentStatus.CANCELLED.value
+        slot.status = "available"
     record_audit_event(
         db,
         "appointment.cancelled",
@@ -595,7 +495,6 @@ async def update_appointment_status(
         )
 
     old_status = appointment.status
-    appointment.status = next_status
     queue_entry = db.scalar(
         select(QueueEntry).where(
             QueueEntry.hospital_id == hospital_id,
@@ -606,8 +505,14 @@ async def update_appointment_status(
         AppointmentStatus.COMPLETED.value,
         AppointmentStatus.NO_SHOW.value,
     }:
-        queue_entry.status = next_status
-        queue_entry.completed_at = datetime.now(timezone.utc)
+        update_queue_entry_status(
+            db,
+            hospital_id=hospital_id,
+            queue_entry_id=queue_entry.queue_entry_id,
+            new_status=next_status,
+        )
+    else:
+        appointment.status = next_status
     record_audit_event(
         db,
         "appointment.status.changed",
@@ -630,3 +535,63 @@ async def update_appointment_status(
             detail={"code": "APPOINTMENT_RESPONSE_UNAVAILABLE", "message": "Appointment was saved but could not be loaded."},
         )
     return _appointment_response(row)
+
+
+class StaffRescheduleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slot_id: UUID
+    doctor_id: UUID | None = None
+
+
+@router.post(
+    "/appointments/{appointment_id}/reschedule",
+    response_model=AppointmentResponse,
+)
+async def staff_reschedule_appointment(
+    appointment_id: UUID,
+    body: StaffRescheduleRequest,
+    context: StaffContext = Depends(require_permission("appointments:status:update")),
+    db: Session = Depends(get_db),
+) -> AppointmentResponse:
+    hospital_id = context.hospital.hospital_id
+    try:
+        await reschedule_appointment_atomic(
+            db,
+            hospital_id=hospital_id,
+            appointment_id=appointment_id,
+            new_slot_id=body.slot_id,
+            new_doctor_id=body.doctor_id,
+            actor_user_id=context.user.user_id,
+            audit_action="appointment.staff_rescheduled",
+        )
+    except BookingNotFoundError as exc:
+        raise HTTPException(status_code=404, detail={"code": exc.code, "message": exc.message}) from exc
+    except BookingConflictError as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
+    row = _appointment_row(db, hospital_id, appointment_id)
+    if row is None:
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "APPOINTMENT_RESPONSE_UNAVAILABLE", "message": "Appointment was saved but could not be loaded."},
+        )
+    return _appointment_response(row)
+
+
+@router.post("/appointments/{appointment_id}/reissue-tracking")
+def staff_reissue_tracking_credential(
+    appointment_id: UUID,
+    context: StaffContext = Depends(require_permission("appointments:status:update")),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    hospital_id = context.hospital.hospital_id
+    ref, raw_secret = rotate_tracking_credential(
+        db,
+        hospital_id=hospital_id,
+        appointment_id=appointment_id,
+        actor_user_id=context.user.user_id,
+        reason="staff_assisted_recovery",
+    )
+    return {
+        "tracking_reference": ref,
+        "tracking_secret": raw_secret,
+    }

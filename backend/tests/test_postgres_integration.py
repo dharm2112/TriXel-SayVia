@@ -2,7 +2,7 @@ import os
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -67,8 +67,15 @@ def postgres_client(monkeypatch: pytest.MonkeyPatch, client) -> Iterator[tuple[o
     from app.config import get_settings
 
     get_settings.cache_clear()
+    reset_engine = create_engine(database_url, pool_pre_ping=True)
+    with reset_engine.begin() as conn:
+        from sqlalchemy import text as sa_text
+
+        conn.execute(sa_text("DROP SCHEMA IF EXISTS public CASCADE"))
+        conn.execute(sa_text("CREATE SCHEMA public"))
+    reset_engine.dispose()
+
     migration_config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
-    command.downgrade(migration_config, "base")
     command.upgrade(migration_config, "head")
 
     engine = create_engine(database_url, pool_pre_ping=True)
@@ -192,9 +199,15 @@ def test_postgres_tenant_isolation_constraints_and_rollback(postgres_client) -> 
         hospital_b_id = hospital_b.hospital_id
 
         doctor_a = session.scalar(select(Doctor))
-        slot_a = session.scalar(select(AppointmentSlot))
+        assert doctor_a is not None
+        slot_a = session.scalar(
+            select(AppointmentSlot).where(
+                AppointmentSlot.hospital_id == doctor_a.hospital_id,
+                AppointmentSlot.doctor_id == doctor_a.doctor_id,
+            )
+        )
         staff_user = session.scalar(select(StaffUser))
-        assert doctor_a is not None and slot_a is not None and staff_user is not None
+        assert slot_a is not None and staff_user is not None
 
         patient_a = Patient(
             patient_id=uuid4(),
@@ -477,3 +490,138 @@ def test_postgres_voice_sessions_and_knowledge_fts(postgres_client) -> None:
         )
         assert len(hi_hits) == 1
         assert hi_hits[0].source_label == "visiting-pg-hi"
+
+
+def test_postgres_phase1_concurrent_booking_idempotency_and_safe_downgrade(postgres_client) -> None:
+    """Real PostgreSQL concurrency test using two independent connections synchronized via Barrier."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+    from threading import Barrier
+    from app.services.booking import BookingConflictError, book_appointment_atomic
+
+    _client, session_factory = postgres_client
+
+    with session_factory() as setup_db:
+        slots = setup_db.execute(
+            select(AppointmentSlot, Doctor)
+            .join(Doctor, Doctor.doctor_id == AppointmentSlot.doctor_id)
+            .where(AppointmentSlot.status == "available")
+            .order_by(AppointmentSlot.starts_at.asc())
+        ).all()
+        assert len(slots) >= 2
+        slot1, doc1 = slots[0]
+        slot2, doc2 = next(
+            ((s, d) for s, d in slots[1:] if s.starts_at >= slot1.ends_at),
+            slots[1],
+        )
+
+        p1 = Patient(
+            patient_id=uuid4(),
+            hospital_id=doc1.hospital_id,
+            full_name="PG Racer One",
+            full_name_key="pg racer one",
+            date_of_birth=date(1990, 1, 1),
+            identity_verification_status="verified",
+            gender="male",
+            mobile_number="+919876540001",
+            status="active",
+        )
+        p2 = Patient(
+            patient_id=uuid4(),
+            hospital_id=doc1.hospital_id,
+            full_name="PG Racer Two",
+            full_name_key="pg racer two",
+            date_of_birth=date(1991, 5, 10),
+            identity_verification_status="verified",
+            gender="female",
+            mobile_number="+919876540002",
+            status="active",
+        )
+        setup_db.add_all([p1, p2])
+        setup_db.commit()
+        p1_id, p2_id = p1.patient_id, p2.patient_id
+        s1_id, d1_id, dept1_id, h_id = slot1.slot_id, doc1.doctor_id, doc1.department_id, doc1.hospital_id
+        s2_id, d2_id, dept2_id = slot2.slot_id, doc2.doctor_id, doc2.department_id
+
+    # 1. Two independent connections racing for the same slot
+    barrier = Barrier(2, timeout=5.0)
+
+    def book_in_thread(patient_id: UUID) -> object:
+        barrier.wait()
+        with session_factory() as db:
+            try:
+                return asyncio.run(
+                    book_appointment_atomic(
+                        db,
+                        hospital_id=h_id,
+                        patient_id=patient_id,
+                        department_id=dept1_id,
+                        doctor_id=d1_id,
+                        slot_id=s1_id,
+                        scope="staff",
+                    )
+                )
+            except Exception as exc:
+                return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(book_in_thread, p1_id)
+        f2 = pool.submit(book_in_thread, p2_id)
+        r1, r2 = f1.result(timeout=15.0), f2.result(timeout=15.0)
+
+    successes = [r for r in (r1, r2) if not isinstance(r, Exception)]
+    conflicts = [r for r in (r1, r2) if isinstance(r, BookingConflictError)]
+    assert len(successes) == 1
+    assert len(conflicts) == 1
+    assert conflicts[0].code == "SLOT_UNAVAILABLE"
+
+    # 2. Concurrent identical Idempotency-Key on two independent connections converges on same receipt
+    barrier2 = Barrier(2, timeout=5.0)
+
+    def idemp_in_thread() -> object:
+        barrier2.wait()
+        with session_factory() as db:
+            return asyncio.run(
+                book_appointment_atomic(
+                    db,
+                    hospital_id=h_id,
+                    patient_id=p1_id,
+                    department_id=dept2_id,
+                    doctor_id=d2_id,
+                    slot_id=s2_id,
+                    scope="staff",
+                    idempotency_key="pg-concurrent-key-001",
+                )
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ir1 = pool.submit(idemp_in_thread)
+        ir2 = pool.submit(idemp_in_thread)
+        res_a, res_b = ir1.result(timeout=15.0), ir2.result(timeout=15.0)
+
+    assert res_a.appointment.appointment_id == res_b.appointment.appointment_id
+    assert res_a.token_number == res_b.token_number
+
+    # 3. Safe downgrade refusal when a null-DOB patient exists
+    with session_factory() as db:
+        db.add(
+            Patient(
+                patient_id=uuid4(),
+                hospital_id=h_id,
+                full_name="Voice Walkin",
+                full_name_key="voice walkin",
+                date_of_birth=None,
+                reported_age_years=30,
+                age_observed_at=date.today(),
+                identity_verification_status="unverified_voice",
+                gender="prefer_not_to_say",
+                mobile_number="+919876540003",
+                status="active",
+            )
+        )
+        db.commit()
+
+    migration_config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+    with pytest.raises(RuntimeError, match="NULL date_of_birth"):
+        command.downgrade(migration_config, "g6c31e5b9d42")

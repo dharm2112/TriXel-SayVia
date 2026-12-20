@@ -43,6 +43,8 @@ PATIENT_WORKFLOW_TERMS = (
     "book a",
     "booking",
     "cancel my",
+    "change my appointment",
+    "reschedule",
     "register me",
     "registration",
     "register as a patient",
@@ -51,9 +53,33 @@ PATIENT_WORKFLOW_TERMS = (
     "patient id",
     "find patient",
     "patient search",
+    "see a heart doctor",
+    "see a doctor",
+    "doctor ko dikhana",
+    "doctor se milna",
+    "डॉक्टर को दिखाना",
+    "डॉक्टर से मिलना",
+    "appointment chahiye",
+    "doctor ne malvu",
+    "ડૉક્ટરને મળવું",
     "મુલાકાત",
+    "એપોઇન્ટમેન્ટ",
     "अपॉइंटमेंट",
     "रजिस्ट्रेशन",
+    "बुकिंग",
+    "બુકિંગ",
+)
+
+NEGATED_BOOKING_TERMS = (
+    "don't book",
+    "do not book",
+    "not book",
+    "book mat",
+    "mat karna",
+    "मत करना",
+    "बुक मत",
+    "નથી કરાવવું",
+    "બુક નથી",
 )
 
 MEDICAL_TERMS = (
@@ -63,11 +89,22 @@ MEDICAL_TERMS = (
     "medication",
     "prescription",
     "dosage",
+    "tablet",
+    "treatment",
     "fever",
     "what should i take",
+    "डेंगू",
+    "मलेरिया",
+    "बीमारी",
+    "इलाज",
     "દવા",
     "તાવ",
     "દર્દ",
+    "બીમારી",
+    "સારવાર",
+    "મલેરિયા",
+    "મેલેરિયા",
+    "ડેન્ગ્યુ",
     "दवा",
     "बुखार",
     "दर्द",
@@ -118,7 +155,15 @@ def is_emergency_text(text: str) -> bool:
 def is_medical_advice_text(text: str) -> bool:
     # Exclude the hospital department name "general medicine" from medication advice triggers.
     sanitized = _normalize(text).replace("general medicine", " ")
-    return _has_any(sanitized, MEDICAL_TERMS)
+    for term in MEDICAL_TERMS:
+        norm_term = _normalize(term)
+        if not norm_term.isascii():
+            # Require start boundary for short Indic words so e.g. "બતાવો" doesn't match "તાવ".
+            if re.search(rf"(?<![\u0900-\u097F\u0A80-\u0AFF]){re.escape(norm_term)}", sanitized):
+                return True
+        elif norm_term in sanitized:
+            return True
+    return False
 
 
 def respond_to_turn(
@@ -139,15 +184,28 @@ def respond_to_turn(
             "direction",
             "route",
             "navigate",
+            "how to reach",
+            "how do i reach",
+            "kahan hai",
+            "kidhar hai",
+            "kya chhe",
+            "kya che",
+            "rasta",
+            "kaise jaye",
             "રસ્તો",
             "ક્યાં છે",
+            "ક્યાં",
             "दिशा",
             "रास्ता",
             "कैसे जाए",
+            "कहाँ है",
         ),
     )
 
-    if _has_any(query, ("hello", "hi ", "good morning", "namaste", "नमस्ते", "હેલો")):
+    if re.search(r"\bhi\b", query) or _has_any(
+        query,
+        ("hello", "good morning", "good afternoon", "namaste", "namaskar", "नमस्ते", "नमस्कार", "હેલો", "નમસ્કાર"),
+    ):
         return _reply(
             "answer",
             language,
@@ -177,6 +235,18 @@ def respond_to_turn(
                 ),
             },
             "human-help",
+        )
+
+    if _has_any(query, NEGATED_BOOKING_TERMS):
+        return _reply(
+            "answer",
+            language,
+            {
+                AssistantLanguage.ENGLISH_INDIA: "Understood, I will not book an appointment yet. Let me know when you are ready.",
+                AssistantLanguage.HINDI: "ठीक है, मैं अभी अपॉइंटमेंट बुक नहीं करूँगा। जब आप तैयार हों तब बताएं।",
+                AssistantLanguage.GUJARATI: "બરાબર, હું અત્યારે મુલાકાત બુક નહીં કરું. તમે તૈયાર હોવ ત્યારે જણાવજો.",
+            },
+            "greeting",
         )
 
     if _has_any(query, PATIENT_WORKFLOW_TERMS):
@@ -239,7 +309,25 @@ def respond_to_turn(
             "hospital-info",
         )
 
-    if _has_any(
+    department_intent = _has_any(
+        query,
+        (
+            "department",
+            "departments",
+            "विभाग",
+            "વિભાગ",
+            "cardiology",
+            "general medicine",
+            "laboratory",
+            "હૃદય",
+            "हृदय",
+            "કાર્ડિયોલોજી",
+            "કાર્ડિયો",
+            "कार्डियोलॉजी",
+        ),
+    )
+
+    if not department_intent and _has_any(
         query,
         (
             "opening hours",
@@ -249,9 +337,13 @@ def respond_to_turn(
             "hours",
             "સમય",
             "ક્યારે ખુલ",
+            "ખુલ્લું",
+            "ખુલે",
             "खुलने",
+            "खुला",
             "समय",
             "कब खुल",
+            "कब बंद",
         ),
     ):
         return _reply(
@@ -297,20 +389,6 @@ def respond_to_turn(
         )
         .order_by(Department.name)
     ).all()
-    department_intent = _has_any(
-        query,
-        (
-            "department",
-            "departments",
-            "विभाग",
-            "વિભાગ",
-            "cardiology",
-            "general medicine",
-            "laboratory",
-            "હૃદય",
-            "हृदय",
-        ),
-    )
     if department_intent and not navigation_intent:
         matching = [
             item

@@ -15,6 +15,17 @@ export default function PatientProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [candidates, setCandidates] = useState<Array<{
+    patient_id: string;
+    medical_record_number: string | null;
+    full_name: string;
+    mobile_number: string;
+    identity_verification_status: string;
+    same_mobile: boolean;
+    same_name: boolean;
+  }>>([]);
+  const [reconcilMsg, setReconcilMsg] = useState<string | null>(null);
+  const [reconcilBusy, setReconcilBusy] = useState(false);
   const canRead = hasPermission("patients:read");
   const canUpdate = hasPermission("patients:update");
   const canReadAppointments = hasPermission("appointments:read");
@@ -61,7 +72,9 @@ export default function PatientProfilePage() {
           method: "PATCH",
           body: JSON.stringify({
             full_name: String(form.get("full_name") ?? "").trim(),
-            date_of_birth: String(form.get("date_of_birth") ?? ""),
+            ...(String(form.get("date_of_birth") ?? "").trim()
+              ? { date_of_birth: String(form.get("date_of_birth") ?? "").trim() }
+              : {}),
             gender: String(form.get("gender") ?? ""),
             mobile_number: String(form.get("mobile_number") ?? "").trim(),
             email: email || null,
@@ -101,7 +114,7 @@ export default function PatientProfilePage() {
       <header className="content-section">
         <h1>{patient.full_name}</h1>
         <p>Patient ID: <code>{patient.patient_id}</code></p>
-        <p>Status: {patient.status} · Date of birth: {patient.date_of_birth}</p>
+        <p>Status: {patient.status} · Date of birth: {patient.date_of_birth ?? "Not recorded"}</p>
         <Link href="/staff/patients">Back to patient search</Link>
       </header>
 
@@ -116,7 +129,7 @@ export default function PatientProfilePage() {
             </label>
             <label>
               Date of birth
-              <input name="date_of_birth" type="date" required defaultValue={patient.date_of_birth} />
+              <input name="date_of_birth" type="date" defaultValue={patient.date_of_birth ?? ""} />
             </label>
             <label>
               Gender
@@ -177,6 +190,106 @@ export default function PatientProfilePage() {
             <div><dt>Emergency contact</dt><dd>{patient.emergency_contact_name || "Not provided"}</dd></div>
           </dl>
         )}
+      </section>
+
+      <section className="content-section" aria-labelledby="reconciliation-title">
+        <h2 id="reconciliation-title">Identity verification &amp; reconciliation</h2>
+        <p>
+          Current verification status:{" "}
+          <strong>{(patient.identity_verification_status ?? "unverified_voice").replaceAll("_", " ")}</strong>
+        </p>
+        {reconcilMsg ? <p role="status">{reconcilMsg}</p> : null}
+        {canUpdate ? (
+          <div className="flex flex-wrap gap-2 my-3">
+            {patient.identity_verification_status !== "verified" ? (
+              <button
+                type="button"
+                disabled={reconcilBusy}
+                onClick={async () => {
+                  setReconcilBusy(true);
+                  setReconcilMsg(null);
+                  try {
+                    const res = await request<{ medical_record_number: string }>(
+                      `/api/v1/staff/patients/${patientId}/verify`,
+                      { method: "POST", body: JSON.stringify({}) },
+                    );
+                    setReconcilMsg(`Verified patient identity (MRN: ${res.medical_record_number}).`);
+                    const refreshed = await request<PatientProfile>(`/api/v1/staff/patients/${patientId}`);
+                    setPatient(refreshed);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Could not verify patient.");
+                  } finally {
+                    setReconcilBusy(false);
+                  }
+                }}
+              >
+                Verify as new patient
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={reconcilBusy}
+              onClick={async () => {
+                setReconcilBusy(true);
+                setReconcilMsg(null);
+                try {
+                  const list = await request<typeof candidates>(
+                    `/api/v1/staff/patients/${patientId}/reconciliation-candidates`,
+                  );
+                  setCandidates(list);
+                  if (list.length === 0) setReconcilMsg("No potential duplicate patient records found.");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not search duplicates.");
+                } finally {
+                  setReconcilBusy(false);
+                }
+              }}
+            >
+              Review potential duplicates
+            </button>
+          </div>
+        ) : null}
+        {candidates.length > 0 ? (
+          <div className="directory-grid">
+            {candidates.map((c) => (
+              <article className="content-card" key={c.patient_id}>
+                <h3>{c.full_name}</h3>
+                <p>MRN: {c.medical_record_number ?? "Unassigned"}</p>
+                <p>Mobile: {c.mobile_number}</p>
+                <p>Status: {c.identity_verification_status.replaceAll("_", " ")}</p>
+                {canUpdate && c.identity_verification_status === "verified" && patient.identity_verification_status !== "verified" ? (
+                  <button
+                    type="button"
+                    disabled={reconcilBusy}
+                    onClick={async () => {
+                      setReconcilBusy(true);
+                      try {
+                        const res = await request<{ canonical_patient_id: string; medical_record_number: string }>(
+                          `/api/v1/staff/patients/${patientId}/link`,
+                          {
+                            method: "POST",
+                            body: JSON.stringify({
+                              target_patient_id: c.patient_id,
+                              reason: "Staff confirmed returning patient match",
+                            }),
+                          },
+                        );
+                        setReconcilMsg(`Linked to verified file (MRN: ${res.medical_record_number}).`);
+                        setCandidates([]);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Could not link patient.");
+                      } finally {
+                        setReconcilBusy(false);
+                      }
+                    }}
+                  >
+                    Link to this verified patient
+                  </button>
+                ) : null}
+              </article>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <section className="content-section" aria-labelledby="appointment-history-title">

@@ -359,7 +359,7 @@ class PatientSearchRequest(BaseModel):
 class PatientSummaryResponse(BaseModel):
     patient_id: UUID
     full_name: str
-    date_of_birth: date
+    date_of_birth: date | None
     masked_mobile_number: str
     status: PatientStatus
     created_at: datetime
@@ -377,7 +377,7 @@ class PatientAppointmentHistoryItem(BaseModel):
 class PatientProfileResponse(BaseModel):
     patient_id: UUID
     full_name: str
-    date_of_birth: date
+    date_of_birth: date | None
     gender: PatientGender
     mobile_number: str
     email: EmailStr | None

@@ -153,6 +153,7 @@ def register_patient(
         full_name=body.full_name,
         full_name_key=full_name_key,
         date_of_birth=body.date_of_birth,
+        identity_verification_status="verified",
         gender=body.gender.value,
         mobile_number=body.mobile_number,
         email=str(body.email) if body.email is not None else None,

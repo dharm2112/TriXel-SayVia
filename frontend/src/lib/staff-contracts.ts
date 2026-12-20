@@ -8,9 +8,11 @@ export type PatientGender =
 export type PatientSummary = {
   patient_id: string;
   full_name: string;
-  date_of_birth: string;
+  date_of_birth: string | null;
   masked_mobile_number: string;
   status: "active" | "inactive";
+  identity_verification_status?: string;
+  medical_record_number?: string | null;
   created_at: string;
 };
 
@@ -26,7 +28,7 @@ export type PatientAppointmentHistory = {
 export type PatientProfile = {
   patient_id: string;
   full_name: string;
-  date_of_birth: string;
+  date_of_birth: string | null;
   gender: PatientGender;
   mobile_number: string;
   email: string | null;
@@ -34,6 +36,8 @@ export type PatientProfile = {
   emergency_contact_name: string | null;
   emergency_contact_mobile: string | null;
   status: "active" | "inactive";
+  identity_verification_status?: string;
+  medical_record_number?: string | null;
   created_at: string;
   appointments: PatientAppointmentHistory[];
 };

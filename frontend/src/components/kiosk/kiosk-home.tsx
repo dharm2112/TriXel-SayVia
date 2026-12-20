@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AudioWaveform } from "@/components/voice/audio-waveform";
 import { type AssistantVisualState, VoiceSphere3D } from "@/components/voice/voice-sphere-3d";
+import { DigitalReceipt } from "@/components/tracking/digital-receipt";
 import { speechAudio } from "@/lib/audio-tts";
 import { type HospitalInfo } from "@/lib/hospital-info";
 import { TRANSLATIONS } from "@/lib/i18n";
@@ -767,7 +768,37 @@ export function KioskHome({
                   );
                 })()}
               {(confirmedQueue || typeof bookingMeta?.last_token_number === "string") && (
-                <div className="mt-3 rounded-xl bg-emerald-500/15 border border-emerald-300/30 p-3.5 text-xs text-emerald-50 space-y-1.5">
+                <div className="mt-3 space-y-3">
+                  {typeof bookingMeta?.tracking_reference === "string" && (
+                    <DigitalReceipt
+                      hospitalName={
+                        typeof bookingMeta.hospital_name === "string"
+                          ? bookingMeta.hospital_name
+                          : "SayVia Hospital"
+                      }
+                      tokenNumber={
+                        confirmedQueue?.token_number ?? String(bookingMeta?.last_token_number ?? "")
+                      }
+                      doctorName={
+                        confirmedQueue?.doctor_name ??
+                        (typeof bookingMeta?.doctor_name === "string" ? bookingMeta.doctor_name : "Doctor")
+                      }
+                      departmentName={
+                        confirmedQueue?.department_name ??
+                        (typeof bookingMeta?.department_name === "string" ? bookingMeta.department_name : undefined)
+                      }
+                      slotLabel={
+                        typeof bookingMeta?.slot_label === "string" ? bookingMeta.slot_label : "Scheduled"
+                      }
+                      trackingReference={bookingMeta.tracking_reference}
+                      trackingSecret={
+                        typeof bookingMeta.tracking_secret === "string"
+                          ? bookingMeta.tracking_secret
+                          : null
+                      }
+                    />
+                  )}
+                  <div className="rounded-xl bg-emerald-500/15 border border-emerald-300/30 p-3.5 text-xs text-emerald-50 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-sm font-black">
                       Token {confirmedQueue?.token_number ?? String(bookingMeta?.last_token_number ?? "")}
@@ -792,6 +823,7 @@ export function KioskHome({
                       </span>
                     )}
                   </div>
+                </div>
                 </div>
               )}
               {assistantReply.kind === "human_help" && (

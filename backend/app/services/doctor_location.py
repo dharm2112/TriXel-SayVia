@@ -44,7 +44,6 @@ _LOCATION_TRIGGERS = (
     "kahan hai",
     "kahan hain",
     "kaise pahuche",
-    "ne malvu",
     "kya chhe",
     "कहाँ",
     "कहां",
@@ -412,6 +411,18 @@ def handle_doctor_location_query(
             )
 
     if not any(trigger in lowered for trigger in _LOCATION_TRIGGERS):
+        return None
+
+    # Do not hijack hospital-level or non-doctor facility navigation queries.
+    has_doctor_hint = any(
+        hint in lowered
+        for hint in ("dr.", "dr ", "doctor", "cabin", "room", "डॉ", "ડૉ", "कमरा", "रूम", "રૂમ")
+    )
+    is_facility_or_hospital = any(
+        fac in lowered
+        for fac in ("hospital", "pharmacy", "laboratory", "reception", "department", "अस्पताल", "હોસ્પિટલ", "ફાર્મસી", "फार्मेसी", "વિભાગ", "विभाग")
+    )
+    if is_facility_or_hospital and not has_doctor_hint:
         return None
 
     matches = _extract_doctor_or_dept_matches(db, hospital_id=settings.hospital_id, text=text)

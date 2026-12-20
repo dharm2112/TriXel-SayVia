@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, TypedDict
+from uuid import UUID
 
 from app.schemas import AssistantDecision, AssistantLanguage, AssistantTurnResult
 from app.services.knowledge import RetrievedChunk
@@ -18,6 +19,7 @@ class VoiceGraphState(TypedDict, total=False):
     history: list[dict[str, str]]
     booking_state: dict[str, Any] | None
     has_voice_session: bool
+    voice_session_id: UUID | None
 
     # Normalized & contextualized intermediate state
     normalized_text: str

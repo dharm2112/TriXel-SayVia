@@ -20,6 +20,8 @@ const FORWARDED_REQUEST_HEADERS = [
   "x-hospital-id",
   "x-csrf-token",
   "x-voice-session",
+  "x-tracking-session",
+  "idempotency-key",
   "authorization",
 ] as const;
 

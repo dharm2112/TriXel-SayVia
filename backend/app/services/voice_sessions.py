@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -130,6 +131,21 @@ def record_voice_turn(
     db.commit()
 
 
+_SENSITIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[REDACTED_EMAIL]"),
+    (re.compile(r"\bSV-\d{4}-[A-Z0-9]{4,10}\b"), "[REDACTED_REF]"),
+    (re.compile(r"\b\d{6}\b"), "[REDACTED_CODE]"),
+    (re.compile(r"\b[A-Za-z0-9_-]{28,}\b"), "[REDACTED_TOKEN]"),
+]
+
+
+def redact_sensitive_voice_text(raw: str) -> str:
+    cleaned = raw.strip()[:MAX_TURN_TEXT_CHARS]
+    for pat, repl in _SENSITIVE_PATTERNS:
+        cleaned = pat.sub(repl, cleaned)
+    return cleaned
+
+
 def record_voice_exchange(
     db: Session,
     *,
@@ -143,14 +159,19 @@ def record_voice_exchange(
     current_time = now or datetime.now(timezone.utc)
     turns = list(session.turns or [])
     for role, raw_text in (("user", user_text), ("assistant", assistant_text)):
-        cleaned = raw_text.strip()[:MAX_TURN_TEXT_CHARS]
+        cleaned = redact_sensitive_voice_text(raw_text)
         if cleaned:
             turns.append({"role": role, "text": cleaned, "locale": locale.value})
     if len(turns) > MAX_SESSION_TURNS:
         turns = turns[-MAX_SESSION_TURNS:]
     session.turns = turns
     if booking_state is not None:
-        session.booking_state = booking_state
+        sanitized_state = {
+            k: v
+            for k, v in booking_state.items()
+            if k not in {"tracking_secret", "pending_email", "masked_email", "email_otp", "recovery_secret"}
+        }
+        session.booking_state = sanitized_state
     session.locale = locale.value
     session.last_used_at = current_time
     db.add(session)
@@ -174,6 +195,7 @@ def clear_voice_session(
     )
     current_time = now or datetime.now(timezone.utc)
     session.turns = []
+    session.booking_state = {}
     session.cleared_at = current_time
     db.add(session)
     db.commit()
