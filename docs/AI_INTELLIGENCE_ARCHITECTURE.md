@@ -344,3 +344,14 @@ For the detailed phased breakdown, exit gates, and module targets, see [IMPLEMEN
 - Groq [rate limits](https://console.groq.com/docs/rate-limits).
 - pgvector [project documentation](https://github.com/pgvector/pgvector) (availability and compatibility for VoiceCare's PostgreSQL host remain unverified).
 
+## Implemented LangChain, LangGraph & Audio Preprocessing Architecture
+
+The backend voice orchestration and audio pipeline have been migrated to a modular LangChain + LangGraph architecture while preserving all FastAPI endpoints, Pydantic contracts, PostgreSQL voice sessions, and deterministic fallbacks:
+
+- **LangGraph Conversation Workflow (`backend/app/ai/graph.py`)**: Compiled once at startup with isolated per-request `VoiceGraphState` (`backend/app/ai/state.py`) and conditional routing (`backend/app/ai/routing.py`):
+  `input_validation` -> `emergency_safety` (112) -> `booking_queue` -> `doctor_location` -> `general_safety` (medical advice / unsupported workflows) -> `context_and_intent` (skips RAG for greetings/confirmations) -> `retrieval` -> `llm_decision` -> `validation` (or `fallback` on no-LLM/error).
+- **LangChain Structured Output (`backend/app/ai/providers.py`)**: Uses `ChatGroq`, `ChatGoogleGenerativeAI`, and `ChatOllama` with `.with_structured_output(AssistantDecision, include_raw=True)` and bounded retries (`LLM_MAX_RETRIES`), strict JSON validation fallback, and provider fallback chain (`FallbackLLMProvider`).
+- **Hospital-Scoped RAG (`backend/app/ai/retrieval/`)**: `HospitalKnowledgeRetriever(BaseRetriever)` wraps `retrieve_approved_chunks` with query normalization, deduplication, configurable minimum relevance threshold (`RAG_MIN_RELEVANCE_SCORE`, `RAG_MAX_CHUNKS`), and prompt-injection line sanitization.
+- **Backend Audio Preprocessing (`backend/app/audio/`)**: In-memory PCM16 WAV pipeline run in a worker thread (`preprocess_wav_audio_async`) before STT: DC offset removal -> Butterworth high-pass filter -> `noisereduce` spectral gating -> adaptive energy VAD + padded silence trimming (`SilentAudioError` -> HTTP 422 `EMPTY_AUDIO`) -> safe peak normalization -> WAV re-encoding, with automatic fallback to original bytes if preprocessing fails.
+
+

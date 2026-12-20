@@ -333,6 +333,7 @@ def _rank_candidates(
     *,
     cleaned_query: str,
     limit: int,
+    min_score: float | None = None,
 ) -> list[RetrievedChunk]:
     query_tokens = _tokenize_list(cleaned_query)
     query_terms = set(query_tokens)
@@ -404,7 +405,8 @@ def _rank_candidates(
             + phrase_bonus
             + (1.4 * trigram_sim if (overlap_count > 0 or trigram_sim >= 0.28) else 0.0)
         )
-        if score < MIN_RELEVANCE_SCORE:
+        threshold = MIN_RELEVANCE_SCORE if min_score is None else min_score
+        if score < threshold:
             continue
 
         scored.append(
@@ -442,6 +444,7 @@ def retrieve_approved_chunks(
     locale: AssistantLanguage,
     limit: int = 5,
     now: datetime | None = None,
+    min_score: float | None = None,
 ) -> list[RetrievedChunk]:
     current_time = now or datetime.now(timezone.utc)
     cleaned_query = query.strip()
@@ -493,6 +496,7 @@ def retrieve_approved_chunks(
                     [(c, d) for c, d in pg_rows],
                     cleaned_query=cleaned_query,
                     limit=limit,
+                    min_score=min_score,
                 )
                 if reranked:
                     return reranked
@@ -508,4 +512,9 @@ def retrieve_approved_chunks(
     ).all()
     if not rows:
         return []
-    return _rank_candidates([(c, d) for c, d in rows], cleaned_query=cleaned_query, limit=limit)
+    return _rank_candidates(
+        [(c, d) for c, d in rows],
+        cleaned_query=cleaned_query,
+        limit=limit,
+        min_score=min_score,
+    )

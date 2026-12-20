@@ -7,6 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.ai.graph import run_voice_turn_graph
+from app.ai.providers import build_llm_provider
+from app.audio.preprocessing import SilentAudioError, preprocess_wav_audio_async
 from app.schemas import (
     AssistantLanguage,
     AssistantTurnRequest,
@@ -18,16 +21,10 @@ from app.schemas import (
     VoiceTranscriptionResponse,
     VoiceTurnRequest,
 )
-from app.services.llm import (
-    FallbackLLMProvider,
-    GeminiLLMAdapter,
-    GroqLLMAdapter,
-    LLMProvider,
-    LocalOllamaLLMAdapter,
-)
-from app.services.doctor_location import handle_doctor_location_query
+from app.services.llm import LLMProvider
 from app.services.orchestrator import orchestrate_voice_turn
-from app.services.voice_booking import handle_voice_booking_or_queue_turn
+
+_DEFAULT_ORCHESTRATE_VOICE_TURN = orchestrate_voice_turn
 from app.services.rate_limit import voice_rate_limiter
 from app.services.speech import (
     AzureSpeechAdapter,
@@ -77,25 +74,8 @@ def get_speech_provider(settings: Settings = Depends(get_settings)) -> SpeechPro
     return AzureSpeechAdapter(settings)
 
 
-def _build_single_llm_provider(name: str, settings: Settings) -> LLMProvider | None:
-    if name == "ollama":
-        return LocalOllamaLLMAdapter(settings)
-    if name == "groq":
-        return GroqLLMAdapter(settings)
-    if name == "gemini":
-        return GeminiLLMAdapter(settings)
-    return None
-
-
 def get_llm_provider(settings: Settings = Depends(get_settings)) -> LLMProvider | None:
-    primary = _build_single_llm_provider(settings.llm_provider, settings)
-    if primary is None:
-        return None
-    if settings.llm_fallback_provider != settings.llm_provider:
-        fallback = _build_single_llm_provider(settings.llm_fallback_provider, settings)
-        if fallback is not None:
-            return FallbackLLMProvider([primary, fallback])
-    return primary
+    return build_llm_provider(settings)
 
 
 @router.post("/sessions", response_model=VoiceSessionCreateResponse, status_code=201)
@@ -203,6 +183,14 @@ async def transcribe_audio(
             detail={"code": "EMPTY_AUDIO", "message": "The recording was empty. Please try again."},
         )
     try:
+        preprocessed = await preprocess_wav_audio_async(audio, settings)
+        audio = preprocessed.wav_bytes
+    except SilentAudioError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "EMPTY_AUDIO", "message": "No clear speech was detected. Please try again."},
+        ) from exc
+    try:
         text = await speech.transcribe(audio, language)
     except SpeechServiceNotConfigured as exc:
         raise HTTPException(
@@ -307,39 +295,27 @@ async def submit_voice_turn(
                 detail={"code": "SESSION_EXPIRED", "message": "Voice session is invalid or expired."},
             ) from exc
     try:
-        updated_booking_state = None
-        if voice_session is not None:
-            booking_handled = await handle_voice_booking_or_queue_turn(
+        if orchestrate_voice_turn is not _DEFAULT_ORCHESTRATE_VOICE_TURN:
+            result = await orchestrate_voice_turn(
                 text=payload.text,
                 language=payload.language,
                 db=db,
                 settings=settings,
-                current_state=voice_session.booking_state,
+                history=history,
+                llm_provider=llm,
             )
+            updated_booking_state = None
         else:
-            booking_handled = None
-
-        if booking_handled is not None:
-            result, updated_booking_state = booking_handled
-        else:
-            location_handled = handle_doctor_location_query(
-                db,
-                settings=settings,
+            result, updated_booking_state = await run_voice_turn_graph(
                 text=payload.text,
                 language=payload.language,
+                db=db,
+                settings=settings,
+                history=history,
+                llm_provider=llm,
                 booking_state=voice_session.booking_state if voice_session is not None else None,
+                has_voice_session=voice_session is not None,
             )
-            if location_handled is not None:
-                result, updated_booking_state = location_handled
-            else:
-                result = await orchestrate_voice_turn(
-                    text=payload.text,
-                    language=payload.language,
-                    db=db,
-                    settings=settings,
-                    history=history,
-                    llm_provider=llm,
-                )
         if voice_session is not None:
             record_voice_exchange(
                 db,

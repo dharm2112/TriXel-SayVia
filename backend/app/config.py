@@ -62,6 +62,21 @@ class Settings(BaseSettings):
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+
+    # RAG & Relevance settings
+    rag_min_relevance_score: float = Field(default=0.25, ge=0.0, le=5.0)
+    rag_max_chunks: int = Field(default=5, ge=1, le=20)
+
+    # Audio preprocessing & noise reduction settings
+    audio_preprocessing_enabled: bool = True
+    audio_noise_reduction_enabled: bool = True
+    audio_noise_reduction_prop_decrease: float = Field(default=0.75, ge=0.0, le=1.0)
+    audio_highpass_cutoff_hz: int = Field(default=80, ge=20, le=300)
+    audio_vad_enabled: bool = True
+    audio_vad_silence_threshold_db: float = Field(default=-45.0, ge=-80.0, le=-10.0)
+    audio_vad_min_speech_ms: int = Field(default=120, ge=20, le=2000)
+    audio_target_peak_dbfs: float = Field(default=-3.0, ge=-12.0, le=-0.5)
 
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":
