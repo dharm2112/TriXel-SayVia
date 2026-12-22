@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import re
 import secrets
-from threading import Lock
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -16,7 +16,10 @@ from app.models import (
     Department,
     Doctor,
     Hospital,
+    Location,
     Patient,
+    PharmacyOrder,
+    VoicePendingEmail,
 )
 from app.schemas import (
     ActionClass,
@@ -175,41 +178,94 @@ _SYMPTOM_DEPT_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 _PENDING_EMAIL_TTL = timedelta(minutes=15)
-_PENDING_EMAIL_STORE: dict[str, tuple[str, datetime]] = {}
-_PENDING_EMAIL_LOCK = Lock()
 
 
-def _store_pending_email(email: str) -> str:
+def _hash_pending_ref(ref: str) -> str:
+    return hashlib.sha256(ref.encode("utf-8")).hexdigest()
+
+
+def _store_pending_email(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    email: str,
+    voice_session_id: UUID | None = None,
+    appointment_id: UUID | None = None,
+) -> str:
     now = datetime.now(timezone.utc)
+    db.execute(delete(VoicePendingEmail).where(VoicePendingEmail.expires_at <= now))
     ref = secrets.token_urlsafe(16)
-    with _PENDING_EMAIL_LOCK:
-        expired = [k for k, (_v, exp) in _PENDING_EMAIL_STORE.items() if exp <= now]
-        for k in expired:
-            _PENDING_EMAIL_STORE.pop(k, None)
-        _PENDING_EMAIL_STORE[ref] = (email, now + _PENDING_EMAIL_TTL)
+    db.add(
+        VoicePendingEmail(
+            hospital_id=hospital_id,
+            voice_session_id=voice_session_id,
+            appointment_id=appointment_id,
+            ref_token_hash=_hash_pending_ref(ref),
+            email_value=email,
+            expires_at=now + _PENDING_EMAIL_TTL,
+        )
+    )
+    db.flush()
     return ref
 
 
-def _pop_pending_email(ref: object) -> str | None:
+def _pop_pending_email(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    ref: object,
+    voice_session_id: UUID | None = None,
+) -> str | None:
     if not isinstance(ref, str) or not ref:
         return None
     now = datetime.now(timezone.utc)
-    with _PENDING_EMAIL_LOCK:
-        item = _PENDING_EMAIL_STORE.pop(ref, None)
-    if item is None or item[1] <= now:
+    row = db.scalar(
+        select(VoicePendingEmail).where(
+            VoicePendingEmail.hospital_id == hospital_id,
+            VoicePendingEmail.ref_token_hash == _hash_pending_ref(ref),
+            VoicePendingEmail.consumed_at.is_(None),
+        )
+    )
+    if row is None:
         return None
-    return item[0]
+    if voice_session_id is not None and row.voice_session_id is not None and row.voice_session_id != voice_session_id:
+        return None
+    exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if exp <= now:
+        db.delete(row)
+        db.flush()
+        return None
+    email_val = row.email_value
+    row.consumed_at = now
+    db.flush()
+    return email_val
 
 
-def _peek_pending_email(ref: object) -> str | None:
+def _peek_pending_email(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    ref: object,
+    voice_session_id: UUID | None = None,
+) -> str | None:
     if not isinstance(ref, str) or not ref:
         return None
     now = datetime.now(timezone.utc)
-    with _PENDING_EMAIL_LOCK:
-        item = _PENDING_EMAIL_STORE.get(ref)
-    if item is None or item[1] <= now:
+    row = db.scalar(
+        select(VoicePendingEmail).where(
+            VoicePendingEmail.hospital_id == hospital_id,
+            VoicePendingEmail.ref_token_hash == _hash_pending_ref(ref),
+            VoicePendingEmail.consumed_at.is_(None),
+        )
+    )
+    if row is None:
         return None
-    return item[0]
+    if voice_session_id is not None and row.voice_session_id is not None and row.voice_session_id != voice_session_id:
+        return None
+    exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if exp <= now:
+        return None
+    return row.email_value
 
 
 _ORDINAL_INDEX = {
@@ -606,6 +662,121 @@ async def handle_voice_booking_or_queue_turn(
     low = text.lower().strip()
     hospital_id = settings.hospital_id
 
+    # Operational pharmacy questions (non-clinical, deterministic, database-backed)
+    if not state.get("active") and any(
+        kw in low
+        for kw in (
+            "medicine ready",
+            "medicines ready",
+            "where is the pharmacy",
+            "where should i collect",
+            "reached the pharmacy",
+            "remaining medicine",
+            "pharmacy",
+            "दवा तैयार",
+            "मेडिकल स्टोर",
+            "बाकी दवा",
+            "दवा कहाँ",
+            "पर्ची फार्मेसी",
+            "દવા તૈયાર",
+            "ફાર્મસી",
+            "બાકીની દવા",
+            "દવા ક્યાંથી",
+            "પ્રિસ્ક્રિપ્શન ફાર્મસી",
+        )
+    ):
+        if "where" in low or "कहाँ" in low or "ક્યાં" in low:
+            locs = db.scalars(
+                select(Location).where(Location.hospital_id == hospital_id, Location.is_active.is_(True))
+            ).all()
+            pharm_loc = next(
+                (
+                    loc
+                    for loc in locs
+                    if any(
+                        kw in f"{loc.name} {loc.kind}".lower()
+                        for kw in ("pharmacy", "medical store", "dispensary", "फार्मेसी", "ફાર્મસી")
+                    )
+                ),
+                None,
+            )
+            if pharm_loc is not None:
+                where_str = pharm_loc.floor_name or pharm_loc.name
+                reply = _msg(
+                    language,
+                    f"The hospital pharmacy ({pharm_loc.name}) is located at {where_str}.",
+                    f"अस्पताल की फार्मेसी ({pharm_loc.name}) {where_str} पर स्थित है।",
+                    f"હોસ્પિટલની ફાર્મસી ({pharm_loc.name}) {where_str} ખાતે આવેલી છે.",
+                )
+            else:
+                reply = _msg(
+                    language,
+                    "I couldn't confirm the pharmacy location. Please ask the reception desk.",
+                    "मैं फार्मेसी का स्थान पक्का नहीं कर सका। कृपया रिसेप्शन डेस्क पर पूछें।",
+                    "હું ફાર્મસીનું સ્થાન ચોક્કસ કહી શકતો નથી. કૃપા કરીને રિસેપ્શન ડેસ્ક પર પૂછો.",
+                )
+        else:
+            appt_id_raw = state.get("last_appointment_id")
+            po = (
+                db.scalar(
+                    select(PharmacyOrder)
+                    .where(
+                        PharmacyOrder.hospital_id == hospital_id,
+                        PharmacyOrder.appointment_id == UUID(str(appt_id_raw)),
+                        PharmacyOrder.fulfillment_status != "superseded",
+                    )
+                    .order_by(PharmacyOrder.created_at.desc())
+                    .limit(1)
+                )
+                if appt_id_raw
+                else None
+            )
+            if po is not None:
+                status_map = {
+                    "ready_for_collection": (
+                        "Your pharmacy order is ready for collection at the hospital pharmacy.",
+                        "आपका फार्मेसी ऑर्डर अस्पताल की फार्मेसी से लेने के लिए तैयार है।",
+                        "તમારો ફાર્મસી ઓર્ડર હોસ્પિટલની ફાર્મસી પરથી લેવા માટે તૈયાર છે.",
+                    ),
+                    "partially_dispensed": (
+                        "Your order is partially collected and remaining medicines are still pending at the pharmacy.",
+                        "आपकी कुछ दवाइयाँ दे दी गई हैं और बाकी दवाइयाँ अभी फार्मेसी में बाकी हैं।",
+                        "તમારી કેટલીક દવાઓ મળી ગઈ છે અને બાકીની દવાઓ હજુ ફાર્મસીમાં બાકી છે.",
+                    ),
+                    "dispensed": (
+                        "All medicines for your prescription have already been collected.",
+                        "आपकी पर्ची की सभी दवाइयाँ पहले ही दी जा चुकी हैं।",
+                        "તમારા પ્રિસ્ક્રિપ્શનની બધી દવાઓ પહેલેથી જ આપી દેવામાં આવી છે.",
+                    ),
+                    "clarification_required": (
+                        "Your prescription is under review with your doctor for clarification. Please check with pharmacy staff.",
+                        "आपकी पर्ची स्पष्टीकरण के लिए डॉक्टर के पास समीक्षा में है। कृपया फार्मेसी स्टाफ से पूछें।",
+                        "તમારું પ્રિસ્ક્રિપ્શન સ્પષ્ટતા માટે ડૉક્ટરની સમીક્ષા હેઠળ છે. કૃપા કરીને ફાર્મસી સ્ટાફને પૂછો.",
+                    ),
+                    "preparing": (
+                        "Your medicines are currently being prepared at the hospital pharmacy.",
+                        "अस्पताल की फार्मेसी में आपकी दवाइयाँ तैयार की जा रही हैं।",
+                        "હોસ્પિટલની ફાર્મસીમાં તમારી દવાઓ તૈયાર કરવામાં આવી રહી છે.",
+                    ),
+                }
+                en_t, hi_t, gu_t = status_map.get(
+                    po.fulfillment_status,
+                    (
+                        "Your prescription has reached the pharmacy and is awaiting review.",
+                        "आपकी पर्ची फार्मेसी में पहुँच गई है और समीक्षा की प्रतीक्षा में है।",
+                        "તમારું પ્રિસ્ક્રિપ્શન ફાર્મસીમાં પહોંચી ગયું છે અને સમીક્ષાની રાહ જોઈ રહ્યું છે.",
+                    ),
+                )
+                reply = _msg(language, en_t, hi_t, gu_t)
+            else:
+                reply = _msg(
+                    language,
+                    "You can check your live medicine preparation status on your private tracking page, or ask our pharmacy counter staff with your tracking reference.",
+                    "आप अपने प्राइवेट ट्रैकिंग पेज पर दवा तैयार होने की स्थिति देख सकते हैं, या अपने ट्रैकिंग नंबर के साथ फार्मेसी काउंटर पर पूछ सकते हैं।",
+                    "તમે તમારા પ્રાઈવેટ ટ્રેકિંગ પેજ પર દવા તૈયાર થવાની સ્થિતિ જોઈ શકો છો, અથવા તમારા ટ્રેકિંગ નંબર સાથે ફાર્મસી કાઉન્ટર પર પૂછી શકો છો.",
+                )
+        return _make_result(lang=language, text=reply, exec_status=ExecutionStatus.EXECUTED, booking_metadata=state), state
+
     # Post-booking optional email prompt response
     if state.get("email_prompt_pending") and not state.get("active"):
         state["email_prompt_pending"] = False
@@ -647,7 +818,7 @@ async def handle_voice_booking_or_queue_turn(
         if any(w in low for w in ("skip", "cancel", "later", "छोड़", "रद्द", "છોડો", "રદ")):
             state["active"] = False
             state["step"] = "completed"
-            _pop_pending_email(state.pop("pending_email_ref", None))
+            _pop_pending_email(db, hospital_id=hospital_id, ref=state.pop("pending_email_ref", None), voice_session_id=voice_session_id)
             state.pop("pending_email", None)
             reply = _msg(
                 language,
@@ -669,7 +840,13 @@ async def handle_voice_booking_or_queue_turn(
                     "આ માન્ય ઈમેલ સરનામું લાગતું નથી. કૃપા કરીને ફરી લખો અથવા 'છોડો' કહો.",
                 )
                 return _make_result(lang=language, text=reply, booking_metadata=state), state
-            ref = _store_pending_email(norm_email)
+            ref = _store_pending_email(
+                db,
+                hospital_id=hospital_id,
+                email=norm_email,
+                voice_session_id=voice_session_id,
+                appointment_id=UUID(str(appt_id_str)),
+            )
             state["pending_email_ref"] = ref
             masked = _mask_email(norm_email) or "your email"
             state["masked_email"] = masked
@@ -685,7 +862,7 @@ async def handle_voice_booking_or_queue_turn(
         if cur_step == "email_confirm":
             if any(w in low for w in ("no", "change", "wrong", "नहीं", "बदल", "ના", "બદલ")):
                 state["step"] = "email_input"
-                _pop_pending_email(state.pop("pending_email_ref", None))
+                _pop_pending_email(db, hospital_id=hospital_id, ref=state.pop("pending_email_ref", None), voice_session_id=voice_session_id)
                 state.pop("pending_email", None)
                 reply = _msg(
                     language,
@@ -695,7 +872,12 @@ async def handle_voice_booking_or_queue_turn(
                 )
                 return _make_result(lang=language, text=reply, booking_metadata=state), state
             if any(w in low for w in ("yes", "correct", "ok", "confirm", "haan", "हाँ", "हां", "હા", "સાચું")):
-                raw_email = _peek_pending_email(state.get("pending_email_ref")) or ""
+                raw_email = _peek_pending_email(
+                    db,
+                    hospital_id=hospital_id,
+                    ref=state.get("pending_email_ref"),
+                    voice_session_id=voice_session_id,
+                ) or ""
                 if not raw_email:
                     state["step"] = "email_input"
                     return _make_result(
@@ -729,7 +911,12 @@ async def handle_voice_booking_or_queue_turn(
 
         if cur_step == "email_otp":
             if any(w in low for w in ("resend", "send again", "दोबारा", "ફરી")):
-                raw_email = _peek_pending_email(state.get("pending_email_ref"))
+                raw_email = _peek_pending_email(
+                    db,
+                    hospital_id=hospital_id,
+                    ref=state.get("pending_email_ref"),
+                    voice_session_id=voice_session_id,
+                )
                 if raw_email:
                     provider = build_email_provider(settings)
                     await request_email_verification(
@@ -757,7 +944,7 @@ async def handle_voice_booking_or_queue_turn(
                         appointment_id=UUID(str(appt_id_str)),
                         code=digits,
                     )
-                    _pop_pending_email(state.pop("pending_email_ref", None))
+                    _pop_pending_email(db, hospital_id=hospital_id, ref=state.pop("pending_email_ref", None), voice_session_id=voice_session_id)
                     state["active"] = False
                     state["step"] = "completed"
                     reply = _msg(

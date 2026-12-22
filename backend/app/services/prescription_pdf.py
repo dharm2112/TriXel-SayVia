@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 from uuid import UUID
+from xml.sax.saxutils import escape
 
 import qrcode
 from fastapi import HTTPException
@@ -71,6 +72,7 @@ def render_prescription_pdf_bytes(
     approved_at_iso: str | None,
     cancellation_reason: str | None = None,
     amendment_reason: str | None = None,
+    is_production_issued: bool = False,
 ) -> bytes:
     font_name = _ensure_unicode_font()
     buf = io.BytesIO()
@@ -92,6 +94,7 @@ def render_prescription_pdf_bytes(
 
     rx_ref = str(snapshot.get("prescription_reference") or "DRAFT")
     qr_payload = f"SAYVIA-RX:{rx_ref}:V{version_number}:{status.upper()}"
+    esc = lambda v: escape(str(v or ""))
 
     def _draw_chrome(canvas_obj, _doc_obj) -> None:
         canvas_obj.saveState()
@@ -126,10 +129,10 @@ def render_prescription_pdf_bytes(
 
     qr_img = _build_qr_image(qr_payload)
     header_left = Paragraph(
-        f"<b>{snapshot.get('hospital_name', 'SayVia Hospital')}</b><br/>"
-        f"<font size='9'>Attending Physician: {snapshot.get('doctor_name', '')} "
-        f"({snapshot.get('department_name', '')})</font><br/>"
-        f"<font size='9'>Rx Reference: <b>{rx_ref}</b> | Version: v{version_number} | Status: <b>{status.upper()}</b></font>",
+        f"<b>{esc(snapshot.get('hospital_name', 'SayVia Hospital'))}</b><br/>"
+        f"<font size='9'>Attending Physician: {esc(snapshot.get('doctor_name', ''))} "
+        f"({esc(snapshot.get('department_name', ''))})</font><br/>"
+        f"<font size='9'>Rx Reference: <b>{esc(rx_ref)}</b> | Version: v{version_number} | Status: <b>{esc(status.upper())}</b></font>",
         title_style,
     )
     header_table = Table([[header_left, qr_img]], colWidths=[148 * mm, 28 * mm])
@@ -137,8 +140,17 @@ def render_prescription_pdf_bytes(
     story.append(header_table)
     story.append(Spacer(1, 4 * mm))
 
+    if not is_production_issued:
+        story.append(
+            Paragraph(
+                "DEMO / DEVELOPMENT DOCUMENT — INTERNAL APPLICATION RECORD ONLY (NOT FOR CLINICAL DISPENSING)",
+                meta_style,
+            )
+        )
+        story.append(Spacer(1, 2 * mm))
+
     if status == "cancelled":
-        story.append(Paragraph(f"CANCELLED PRESCRIPTION — {cancellation_reason or 'Cancelled by clinician'}", banner_style))
+        story.append(Paragraph(f"CANCELLED PRESCRIPTION — {esc(cancellation_reason or 'Cancelled by clinician')}", banner_style))
         story.append(Spacer(1, 2 * mm))
     elif status == "superseded":
         story.append(Paragraph("SUPERSEDED PRESCRIPTION VERSION — Refer to latest approved version.", banner_style))
@@ -148,18 +160,18 @@ def render_prescription_pdf_bytes(
         story.append(Spacer(1, 2 * mm))
 
     if amendment_reason:
-        story.append(Paragraph(f"<b>Amendment Reason:</b> {amendment_reason}", meta_style))
+        story.append(Paragraph(f"<b>Amendment Reason:</b> {esc(amendment_reason)}", meta_style))
         story.append(Spacer(1, 2 * mm))
 
     patient_dob_or_age = snapshot.get("patient_dob") or (
         f"{snapshot['patient_age_years']} yrs (reported)" if snapshot.get("patient_age_years") else "Not recorded"
     )
     patient_meta = (
-        f"<b>Patient:</b> {snapshot.get('patient_name', '')} &nbsp;&nbsp; "
-        f"<b>MRN:</b> {snapshot.get('patient_mrn') or 'Pending'} &nbsp;&nbsp; "
-        f"<b>DOB / Age:</b> {patient_dob_or_age}<br/>"
-        f"<b>Diagnosis / Assessment:</b> {snapshot.get('diagnosis') or 'See consultation note'}<br/>"
-        f"<b>Approved At:</b> {approved_at_iso or 'Pending clinician approval'}"
+        f"<b>Patient:</b> {esc(snapshot.get('patient_name', ''))} &nbsp;&nbsp; "
+        f"<b>MRN:</b> {esc(snapshot.get('patient_mrn') or 'Pending')} &nbsp;&nbsp; "
+        f"<b>DOB / Age:</b> {esc(patient_dob_or_age)}<br/>"
+        f"<b>Diagnosis / Assessment:</b> {esc(snapshot.get('diagnosis') or 'See consultation note')}<br/>"
+        f"<b>Approved At:</b> {esc(approved_at_iso or 'Pending clinician approval')}"
     )
     story.append(Paragraph(patient_meta, meta_style))
     story.append(Spacer(1, 5 * mm))
@@ -177,13 +189,13 @@ def render_prescription_pdf_bytes(
 
     items = snapshot.get("items") or []
     for idx, item in enumerate(items, start=1):  # type: ignore[arg-type]
-        med_label = f"<b>{item.get('medication_name', '')}</b>"
+        med_label = f"<b>{esc(item.get('medication_name', ''))}</b>"
         if item.get("formulation") or item.get("strength"):
-            med_label += f"<br/>{item.get('formulation') or ''} {item.get('strength') or ''}{item.get('strength_unit') or ''}".strip()
-        dose_label = f"{item.get('dose') or ''} {item.get('dose_unit') or ''}<br/>{item.get('route') or ''}".strip()
-        freq_label = f"{'As needed (PRN)' if item.get('as_needed') else (item.get('frequency') or '')}<br/>{item.get('timing') or ''}".strip()
-        dur_label = f"{item.get('duration') or ''} {item.get('duration_unit') or ''}<br/>Qty: {item.get('quantity') or '-'} {item.get('quantity_unit') or ''}".strip()
-        instr_label = str(item.get("patient_instructions") or item.get("additional_notes") or "-")
+            med_label += f"<br/>{esc(item.get('formulation') or '')} {esc(item.get('strength') or '')}{esc(item.get('strength_unit') or '')}".strip()
+        dose_label = f"{esc(item.get('dose') or '')} {esc(item.get('dose_unit') or '')}<br/>{esc(item.get('route') or '')}".strip()
+        freq_label = f"{'As needed (PRN)' if item.get('as_needed') else esc(item.get('frequency') or '')}<br/>{esc(item.get('timing') or '')}".strip()
+        dur_label = f"{esc(item.get('duration') or '')} {esc(item.get('duration_unit') or '')}<br/>Qty: {esc(item.get('quantity') or '-')} {esc(item.get('quantity_unit') or '')}".strip()
+        instr_label = esc(item.get("patient_instructions") or item.get("additional_notes") or "-")
         table_data.append(
             [
                 Paragraph(str(idx), cell_style),
@@ -215,13 +227,13 @@ def render_prescription_pdf_bytes(
 
     if snapshot.get("patient_instructions"):
         story.append(Spacer(1, 5 * mm))
-        story.append(Paragraph(f"<b>General Advice:</b> {snapshot['patient_instructions']}", meta_style))
+        story.append(Paragraph(f"<b>General Advice:</b> {esc(snapshot['patient_instructions'])}", meta_style))
 
     story.append(Spacer(1, 10 * mm))
     story.append(
         Paragraph(
-            f"<b>Clinician Signature / Verification:</b> {snapshot.get('doctor_name', '')} "
-            f"(Electronically verified in SayVia)",
+            f"<b>Clinician Verification:</b> {esc(snapshot.get('doctor_name', ''))} "
+            f"(Internal SayVia record — not a qualified e-signature)",
             meta_style,
         )
     )

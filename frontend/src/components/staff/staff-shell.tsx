@@ -308,6 +308,22 @@ export function StaffShell() {
                 <span>Open Doctor Workspace →</span>
               </Link>
             )}
+            {hasPermission("pharmacy:worklist:read") && (
+              <Link
+                href="/staff/pharmacy"
+                className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-sky-300 hover:text-white hover:bg-slate-900 transition-colors"
+              >
+                <span>Open Pharmacy Portal →</span>
+              </Link>
+            )}
+            {hasPermission("inventory:read") && (
+              <Link
+                href="/staff/inventory"
+                className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-cyan-300 hover:text-white hover:bg-slate-900 transition-colors"
+              >
+                <span>Open Pharmacy Inventory →</span>
+              </Link>
+            )}
             {hasPermission("patients:read") && (
               <Link
                 href="/staff/patients"

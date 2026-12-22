@@ -53,3 +53,36 @@ class VoiceConversationSession(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VoicePendingEmail(Base):
+    """Durable, single-use, hospital/session-scoped pending email reference for voice enrollment."""
+
+    __tablename__ = "voice_pending_emails"
+    __table_args__ = (
+        Index("ix_voice_pending_emails_expires", "expires_at"),
+        Index("ix_voice_pending_emails_session", "hospital_id", "voice_session_id"),
+    )
+
+    pending_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    hospital_id: Mapped[UUID] = mapped_column(
+        ForeignKey("hospitals.hospital_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    voice_session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("voice_conversation_sessions.session_id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    appointment_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("appointments.appointment_id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    ref_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    email_value: Mapped[str] = mapped_column(String(320), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

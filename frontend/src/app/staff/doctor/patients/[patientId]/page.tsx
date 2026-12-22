@@ -97,6 +97,26 @@ function DoctorPatientFileInner({ patientId }: { patientId: string }) {
                 </ul>
               )}
             </section>
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
+              <h2 className="text-sm font-bold text-slate-900">Pharmacy Supply History</h2>
+              {!file.dispense_history || file.dispense_history.length === 0 ? (
+                <p className="text-xs text-slate-500">No pharmacy handovers recorded yet.</p>
+              ) : (
+                <ul className="space-y-2 text-xs">
+                  {file.dispense_history.map((dh) => (
+                    <li key={dh.dispense_id} className="rounded-lg border border-slate-100 bg-slate-50 p-2.5">
+                      <div className="flex items-center justify-between font-semibold text-slate-900">
+                        <span>{dh.receipt_reference}</span>
+                        <span className="uppercase text-[10px] text-slate-600">{dh.status.replaceAll("_", " ")}</span>
+                      </div>
+                      <div className="text-slate-600 mt-1">
+                        {dh.items.map((it) => `${it.medication_name}: ${it.supplied_quantity} ${it.quantity_unit}`).join(", ")}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
 
           <section className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 space-y-4">

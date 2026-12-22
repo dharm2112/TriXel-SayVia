@@ -40,6 +40,12 @@ export interface PrivateTrackingView {
   check_in_opens_at?: string | null;
   check_in_unavailable_reason?: string | null;
   timeline: TimelineStep[];
+  pharmacy?: {
+    pharmacy_reference: string;
+    fulfillment_status: string;
+    pharmacy_choice: string;
+    medicine_ready_notify_consent?: boolean;
+  } | null;
   notifications: TrackingNotificationState;
 }
 
@@ -318,4 +324,27 @@ export async function verifyTrackingRecovery(params: {
     throw new Error(await parseErrorMessage(res, "Recovery code is invalid or expired."));
   }
   return (await res.json()) as TrackingExchangeResponse;
+}
+
+export async function updatePharmacyNotificationConsent(
+  sessionToken: string,
+  consentEnabled: boolean,
+): Promise<PrivateTrackingView> {
+  const res = await fetchWithTimeout(
+    "/api/v1/tracking/me/notifications/pharmacy",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Tracking-Session": sessionToken,
+      },
+      body: JSON.stringify({ consent_enabled: consentEnabled }),
+      cache: "no-store",
+    },
+    DEFAULT_FETCH_TIMEOUT_MS,
+  );
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, "Could not update pharmacy notification preference."));
+  }
+  return (await res.json()) as PrivateTrackingView;
 }

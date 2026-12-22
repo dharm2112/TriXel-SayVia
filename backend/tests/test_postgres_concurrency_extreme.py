@@ -251,7 +251,7 @@ def test_extreme_postgres_concurrency_all_12_scenarios(
     assert len(tokens_10) == 1
 
     # 3. Two overlapping slots with different start times for one doctor (slot1 already booked -> overlap_doc_slot must fail!)
-    loser_pid = next(p for p in patients_20 if p != ok_20[0].patient_id)
+    loser_pid = next(p for p in patients_20 if p not in {ok_20[0].patient_id, patients_20[1]})
     with session_factory() as s:
         with pytest.raises(BookingConflictError) as exc3:
             asyncio.run(

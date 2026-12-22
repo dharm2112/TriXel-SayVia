@@ -92,9 +92,21 @@ class Settings(BaseSettings):
 
     # Phase 4: Clinical Dictation & Digital Prescription settings
     clinical_ai_enabled: bool = True
+    clinical_ai_provider: Literal["deterministic", "gemini", "groq"] = "deterministic"
+    clinical_ai_model: str = ""
+    clinical_ai_timeout_seconds: int = Field(default=15, ge=3, le=60)
+    clinical_ai_max_retries: int = Field(default=1, ge=0, le=3)
     clinical_max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
     clinical_max_audio_seconds: int = Field(default=180, ge=10, le=600)
     prescription_issuance_enabled: bool = True
+    prescription_production_issuance_enabled: bool = False
+    pharmacy_dispensing_enabled: bool = True
+    pharmacy_production_dispensing_enabled: bool = False
+
+    # Phase 6: Inventory, Batch, Expiry & Procurement settings
+    inventory_enabled_by_default: bool = False
+    inventory_default_reservation_ttl_minutes: int = Field(default=120, ge=5, le=1440)
+    inventory_min_shelf_life_days: int = Field(default=7, ge=0, le=365)
 
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":

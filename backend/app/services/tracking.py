@@ -18,6 +18,7 @@ from app.models import (
     Department,
     Doctor,
     Hospital,
+    PharmacyOrder,
     QueueEntry,
     TrackingRecoveryChallenge,
     TrackingSession,
@@ -265,6 +266,100 @@ def _build_tracking_view(
             check_in_opens_at = elig["opens_at"]
             check_in_unavailable_reason = elig["message"]
 
+    pharmacy_orders = db.scalars(
+        select(PharmacyOrder)
+        .where(
+            PharmacyOrder.hospital_id == appointment.hospital_id,
+            PharmacyOrder.appointment_id == appointment.appointment_id,
+            PharmacyOrder.fulfillment_status != "superseded",
+        )
+        .order_by(PharmacyOrder.created_at.desc())
+    ).all()
+    pharmacy_order = pharmacy_orders[0] if pharmacy_orders else None
+    timeline = _build_timeline(appointment=appointment, queue_entry=queue_entry)
+    if pharmacy_orders:
+        statuses = {po.fulfillment_status for po in pharmacy_orders}
+        if "partially_dispensed" in statuses:
+            agg_status = "partially_dispensed"
+        elif "clarification_required" in statuses:
+            agg_status = "clarification_required"
+        elif "ready_for_collection" in statuses:
+            agg_status = "ready_for_collection"
+        elif "preparing" in statuses or "under_review" in statuses:
+            agg_status = "preparing"
+        elif "pending" in statuses or "awaiting_patient_verification" in statuses:
+            agg_status = "pending"
+        elif "closed_external" in statuses and statuses == {"closed_external"}:
+            agg_status = "closed_external"
+        elif "cancelled" in statuses and statuses == {"cancelled"}:
+            agg_status = "cancelled"
+        else:
+            agg_status = "dispensed" if "dispensed" in statuses else pharmacy_orders[0].fulfillment_status
+
+        timeline.append(
+            {
+                "step": "prescription_available",
+                "label": "Prescription available",
+                "completed": True,
+            }
+        )
+        if agg_status == "closed_external":
+            timeline.append(
+                {
+                    "step": "pharmacy_external",
+                    "label": "External pharmacy selected",
+                    "completed": True,
+                }
+            )
+        elif agg_status == "cancelled":
+            timeline.append(
+                {
+                    "step": "pharmacy_cancelled",
+                    "label": "Prescription cancelled",
+                    "completed": False,
+                }
+            )
+        elif agg_status == "clarification_required":
+            timeline.append(
+                {
+                    "step": "pharmacy_clarification",
+                    "label": "Clarification in progress",
+                    "completed": False,
+                }
+            )
+        else:
+            timeline.append(
+                {
+                    "step": "pharmacy_preparing",
+                    "label": "Awaiting pharmacy review" if agg_status == "pending" else "Pharmacy preparing",
+                    "completed": agg_status in {"ready_for_collection", "partially_dispensed", "dispensed"},
+                }
+            )
+            if agg_status == "ready_for_collection":
+                timeline.append(
+                    {
+                        "step": "pharmacy_ready",
+                        "label": "Ready for collection",
+                        "completed": False,
+                    }
+                )
+            elif agg_status == "partially_dispensed":
+                timeline.append(
+                    {
+                        "step": "pharmacy_partial",
+                        "label": "Partially collected — remaining medicines pending",
+                        "completed": False,
+                    }
+                )
+            elif agg_status == "dispensed":
+                timeline.append(
+                    {
+                        "step": "pharmacy_dispensed",
+                        "label": "Medicines collected",
+                        "completed": True,
+                    }
+                )
+
     return {
         "tracking_reference": tracking_reference,
         "hospital_name": hospital_name,
@@ -288,7 +383,19 @@ def _build_tracking_view(
         "check_in_available": check_in_available,
         "check_in_opens_at": check_in_opens_at,
         "check_in_unavailable_reason": check_in_unavailable_reason,
-        "timeline": _build_timeline(appointment=appointment, queue_entry=queue_entry),
+        "timeline": timeline,
+        "pharmacy": (
+            {
+                "pharmacy_reference": pharmacy_order.pharmacy_reference,
+                "fulfillment_status": agg_status,
+                "pharmacy_choice": pharmacy_order.pharmacy_choice,
+                "medicine_ready_notify_consent": any(
+                    bool(po.medicine_ready_notify_consent) for po in pharmacy_orders
+                ),
+            }
+            if pharmacy_order is not None
+            else None
+        ),
         "notifications": {
             "has_email": bool(pref and pref.email),
             "masked_email": _mask_email(pref.email) if pref else None,
@@ -296,6 +403,33 @@ def _build_tracking_view(
             "consent_enabled": bool(pref and pref.consent_enabled),
         },
     }
+
+
+def update_pharmacy_notification_consent(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    appointment_id: UUID,
+    consent_enabled: bool,
+) -> None:
+    orders = db.scalars(
+        select(PharmacyOrder).where(
+            PharmacyOrder.hospital_id == hospital_id,
+            PharmacyOrder.appointment_id == appointment_id,
+            PharmacyOrder.fulfillment_status != "superseded",
+        )
+    ).all()
+    if not orders:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "PHARMACY_ORDER_NOT_FOUND",
+                "message": "No active pharmacy order was found for this appointment.",
+            },
+        )
+    for po in orders:
+        po.medicine_ready_notify_consent = bool(consent_enabled)
+    db.commit()
 
 
 def exchange_tracking_credential(

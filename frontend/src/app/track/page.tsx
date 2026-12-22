@@ -14,6 +14,7 @@ import {
   LogOut,
   Mail,
   PauseCircle,
+  Pill,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import {
   recoverTrackingAccess,
   rescheduleViaTracking,
   selfCheckInTracking,
+  updatePharmacyNotificationConsent,
   updateTrackingConsent,
   verifyTrackingEmailOtp,
   verifyTrackingRecovery,
@@ -511,6 +513,23 @@ function TrackPageInner() {
     }
   };
 
+  const handleTogglePharmacyConsent = async () => {
+    if (!sessionToken || !tracking?.pharmacy) return;
+    setBusyAction("pharmacy-consent");
+    setErrorMsg(null);
+    try {
+      const updated = await updatePharmacyNotificationConsent(
+        sessionToken,
+        !tracking.pharmacy.medicine_ready_notify_consent,
+      );
+      setTracking(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not update pharmacy alert preference.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <main className="min-h-screen bg-[#f8fafc] px-4 py-8 sm:py-12">
       <div className="mx-auto max-w-xl space-y-6">
@@ -858,6 +877,45 @@ function TrackPageInner() {
                 ))}
               </ol>
             </section>
+
+            {/* Pharmacy Pickup Status */}
+            {tracking.pharmacy && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Pill className="h-4 w-4 text-[#0e5888]" />
+                    <h2 className="text-sm font-bold text-slate-900">Hospital Pharmacy Pickup</h2>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold capitalize text-slate-800">
+                    {tracking.pharmacy.fulfillment_status.replaceAll("_", " ")}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600">
+                  Order Reference:{" "}
+                  <span className="font-mono font-semibold text-slate-900">
+                    {tracking.pharmacy.pharmacy_reference}
+                  </span>
+                </p>
+                {tracking.notifications.email_verified && (
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                    <span className="text-xs text-slate-600">
+                      Medicine-ready email alert:{" "}
+                      <strong>
+                        {tracking.pharmacy.medicine_ready_notify_consent ? "Enabled" : "Disabled"}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busyAction === "pharmacy-consent"}
+                      onClick={() => void handleTogglePharmacyConsent()}
+                      className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {tracking.pharmacy.medicine_ready_notify_consent ? "Disable Alert" : "Enable Alert"}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* Optional Email Notifications */}
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">

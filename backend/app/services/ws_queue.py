@@ -315,5 +315,42 @@ class QueueConnectionManager:
 
         await self._dispatch_local(hospital_id, payload, doctor_id=doctor_id, appointment_id=appointment_id)
 
+    def broadcast_sync(
+        self,
+        hospital_id: UUID,
+        payload: dict[str, object],
+        *,
+        doctor_id: UUID | None = None,
+        appointment_id: UUID | None = None,
+    ) -> None:
+        """Synchronous post-commit event publisher safe from FastAPI worker threads."""
+        if self._pg_dsn:
+            try:
+                import psycopg
+
+                envelope = json.dumps(
+                    {
+                        "hospital_id": str(hospital_id),
+                        "doctor_id": str(doctor_id) if doctor_id else None,
+                        "appointment_id": str(appointment_id) if appointment_id else None,
+                        "payload": payload,
+                    }
+                )
+                with psycopg.connect(self._pg_dsn, autocommit=True) as conn:
+                    conn.execute(f"SELECT pg_notify('{PG_QUEUE_CHANNEL}', %s)", (envelope,))
+                if self._listener_active:
+                    return
+            except Exception as exc:
+                logger.warning("PG sync NOTIFY failed (%s); falling back to loop dispatch", type(exc).__name__)
+
+        if self._loop is not None and not self._loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    self._dispatch_local(hospital_id, payload, doctor_id=doctor_id, appointment_id=appointment_id),
+                    self._loop,
+                )
+            except Exception as exc:
+                logger.warning("Sync WS dispatch failed (%s)", type(exc).__name__)
+
 
 queue_ws_manager = QueueConnectionManager()

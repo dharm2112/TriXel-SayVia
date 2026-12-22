@@ -14,8 +14,39 @@ from app.models.clinical import (
 )
 from app.models.hospital import Hospital
 from app.models.identity import AuditEvent, HospitalMembership, StaffSession, StaffUser
+from app.models.inventory import (
+    DispenseBatchAllocation,
+    GoodsReceipt,
+    GoodsReceiptItem,
+    HospitalInventoryConfig,
+    InventoryAdjustment,
+    InventoryAlert,
+    InventoryBalance,
+    InventoryBatch,
+    InventoryLocation,
+    InventoryMovement,
+    InventoryProduct,
+    InventoryRecall,
+    InventoryReservation,
+    InventoryReservationItem,
+    InventoryStockCount,
+    InventoryStockCountItem,
+    InventorySupplier,
+    InventoryTransfer,
+    PurchaseOrder,
+    PurchaseOrderItem,
+)
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.patient import Appointment, AppointmentSlot, BookingIdempotencyKey, Patient
+from app.models.pharmacy import (
+    PharmacyClarification,
+    PharmacyDispense,
+    PharmacyDispenseCorrection,
+    PharmacyDispenseItem,
+    PharmacyOrder,
+    PharmacyOrderItem,
+    PharmacyStatusEvent,
+)
 from app.models.prescription import (
     DictationDraft,
     MedicationCatalog,
@@ -33,7 +64,7 @@ from app.models.tracking import (
     TrackingSession,
     WebSocketTicket,
 )
-from app.models.voice import VoiceConversationSession
+from app.models.voice import VoiceConversationSession, VoicePendingEmail
 
 __all__ = [
     "Appointment",
@@ -47,13 +78,31 @@ __all__ = [
     "ClinicalNoteVersion",
     "Department",
     "DictationDraft",
+    "DispenseBatchAllocation",
     "Doctor",
     "DoctorStaffAssignment",
     "EmailVerificationChallenge",
     "Encounter",
     "FollowUp",
+    "GoodsReceipt",
+    "GoodsReceiptItem",
     "Hospital",
+    "HospitalInventoryConfig",
     "HospitalMembership",
+    "InventoryAdjustment",
+    "InventoryAlert",
+    "InventoryBalance",
+    "InventoryBatch",
+    "InventoryLocation",
+    "InventoryMovement",
+    "InventoryProduct",
+    "InventoryRecall",
+    "InventoryReservation",
+    "InventoryReservationItem",
+    "InventoryStockCount",
+    "InventoryStockCountItem",
+    "InventorySupplier",
+    "InventoryTransfer",
     "KnowledgeChunk",
     "KnowledgeDocument",
     "Location",
@@ -66,9 +115,18 @@ __all__ = [
     "PatientMedicationHistory",
     "PatientReconciliationEvent",
     "PatientVital",
+    "PharmacyClarification",
+    "PharmacyDispense",
+    "PharmacyDispenseCorrection",
+    "PharmacyDispenseItem",
+    "PharmacyOrder",
+    "PharmacyOrderItem",
+    "PharmacyStatusEvent",
     "Prescription",
     "PrescriptionItem",
     "PrescriptionVersion",
+    "PurchaseOrder",
+    "PurchaseOrderItem",
     "QueueControlState",
     "QueueEntry",
     "StaffSession",
@@ -76,5 +134,6 @@ __all__ = [
     "TrackingRecoveryChallenge",
     "TrackingSession",
     "VoiceConversationSession",
+    "VoicePendingEmail",
     "WebSocketTicket",
 ]

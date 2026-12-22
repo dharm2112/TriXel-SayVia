@@ -29,6 +29,7 @@ from app.models import (
     Hospital,
     NotificationOutbox,
     Patient,
+    PharmacyOrder,
     QueueEntry,
 )
 from app.schemas import AssistantLanguage
@@ -223,6 +224,100 @@ def render_verification_email(
   </div>
 </body></html>"""
     return subject, html_body, text_body
+
+
+def render_medicine_ready_email(
+    *,
+    hospital_name: str,
+    tracking_url: str,
+    locale: str = "en-IN",
+) -> tuple[str, str, str]:
+    safe_hospital = escape(hospital_name)
+    safe_url = escape(tracking_url)
+    if locale == "hi-IN":
+        subject = "आपका फार्मेसी ऑर्डर तैयार है | SayVia"
+        heading = "आपका फार्मेसी ऑर्डर तैयार है"
+        body_line = "आपकी दवाइयाँ अस्पताल की फार्मेसी में लेने के लिए तैयार हैं। ताज़ा स्थिति के लिए अपना प्राइवेट ट्रैकर देखें।"
+        btn_label = "मेरा स्टेटस देखें"
+    elif locale == "gu-IN":
+        subject = "તમારો ફાર્મસી ઓર્ડર તૈયાર છે | SayVia"
+        heading = "તમારો ફાર્મસી ઓર્ડર તૈયાર છે"
+        body_line = "તમારી દવાઓ હોસ્પિટલની ફાર્મસી પરથી લેવા માટે તૈયાર છે. નવીનતમ સ્થિતિ માટે તમારું પ્રાઈવેટ ટ્રેકર જુઓ."
+        btn_label = "મારું સ્ટેટસ જુઓ"
+    else:
+        subject = "Your pharmacy order is ready | SayVia"
+        heading = "Your pharmacy order is ready"
+        body_line = "Your order is ready for collection at the hospital pharmacy. Please check your private tracker for the latest status."
+        btn_label = "Track my visit"
+
+    html = (
+        "<div style='font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
+        f"<div style='font-size:13px;font-weight:700;color:#0E5888;margin-bottom:8px;'>SayVia · {safe_hospital}</div>"
+        f"<h2 style='margin:0 0 12px;color:#0f172a;font-size:20px;'>{heading}</h2>"
+        f"<p style='color:#334155;font-size:15px;line-height:1.5;'>{body_line}</p>"
+        f"<p style='margin:20px 0;'><a href='{safe_url}' style='display:inline-block;background:#0E5888;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600;'>{btn_label}</a></p>"
+        "<p style='color:#64748b;font-size:12px;'>For your privacy, no medication names or clinical details are included in this email.</p>"
+        "</div>"
+    )
+    text = f"{heading}\n\n{body_line}\n\n{btn_label}: {tracking_url}"
+    return subject, html, text
+
+
+def queue_medicine_ready_notification(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    appointment_id: UUID | None,
+    pharmacy_order_id: UUID,
+    prescription_version_id: UUID,
+) -> bool:
+    if appointment_id is None:
+        return False
+    order = db.scalar(
+        select(PharmacyOrder).where(
+            PharmacyOrder.hospital_id == hospital_id,
+            PharmacyOrder.pharmacy_order_id == pharmacy_order_id,
+        )
+    )
+    if (
+        order is None
+        or not order.medicine_ready_notify_consent
+        or order.fulfillment_status != "ready_for_collection"
+        or order.pharmacy_choice == "external_pharmacy"
+    ):
+        return False
+    pref = db.scalar(
+        select(AppointmentNotificationPreference).where(
+            AppointmentNotificationPreference.hospital_id == hospital_id,
+            AppointmentNotificationPreference.appointment_id == appointment_id,
+        )
+    )
+    if pref is None or not pref.email or not pref.email_verified or pref.opted_out_at is not None:
+        return False
+
+    event_key = f"med_ready:{pharmacy_order_id}:{prescription_version_id}"
+    exists = db.scalar(
+        select(NotificationOutbox.outbox_id).where(
+            NotificationOutbox.hospital_id == hospital_id,
+            NotificationOutbox.event_key == event_key,
+        )
+    )
+    if exists is not None:
+        return False
+
+    db.add(
+        NotificationOutbox(
+            hospital_id=hospital_id,
+            appointment_id=appointment_id,
+            event_key=event_key,
+            notification_cycle=pref.notification_cycle,
+            recipient_email=pref.email,
+            locale=pref.locale or "en-IN",
+            status="pending",
+        )
+    )
+    db.flush()
+    return True
 
 
 def render_near_turn_email(
@@ -673,53 +768,96 @@ async def process_pending_outbox_batch(
             if entry is not None
             else None
         )
-        if (
-            appt is None
-            or appt.status not in {"scheduled", "confirmed"}
-            or entry is None
-            or entry.status not in ELIGIBLE_WAITING_STATUSES
-            or pref is None
-            or pref.notification_cycle != job.notification_cycle
-            or not pref.consent_enabled
-            or not pref.email_verified
-            or pref.email != job.recipient_email
-            or pref.opted_out_at is not None
-        ):
-            job.status = "suppressed"
-            job.last_error = "ineligible_at_send_time"
-            job.locked_at = None
-            job.locked_by = None
-            db.commit()
-            stats["suppressed"] += 1
-            continue
-
-        ahead = count_patients_ahead_for_entry(db, entry)
-        if (ctrl is not None and ctrl.is_paused) or ahead > settings.near_turn_threshold:
-            job.status = "suppressed"
-            job.last_error = "temporarily_ineligible"
-            job.locked_at = None
-            job.locked_by = None
-            pref.near_turn_sent_at = None
-            db.commit()
-            stats["suppressed"] += 1
-            continue
-        hospital = db.scalar(select(Hospital).where(Hospital.hospital_id == job.hospital_id))
-        cred = db.scalar(
-            select(AppointmentTrackingCredential).where(
-                AppointmentTrackingCredential.hospital_id == job.hospital_id,
-                AppointmentTrackingCredential.appointment_id == job.appointment_id,
+        if (job.event_key or "").startswith("med_ready:"):
+            po = db.scalar(
+                select(PharmacyOrder)
+                .where(
+                    PharmacyOrder.hospital_id == job.hospital_id,
+                    PharmacyOrder.appointment_id == job.appointment_id,
+                    PharmacyOrder.fulfillment_status == "ready_for_collection",
+                )
+                .order_by(PharmacyOrder.created_at.desc())
+                .limit(1)
             )
-        )
-        tracking_url = settings.tracking_base_url
-        if cred is not None:
-            tracking_url = f"{settings.tracking_base_url.rstrip('/')}?ref={cred.tracking_reference}"
+            if (
+                po is None
+                or not po.medicine_ready_notify_consent
+                or po.pharmacy_choice == "external_pharmacy"
+                or pref is None
+                or not pref.email_verified
+                or pref.email != job.recipient_email
+                or pref.opted_out_at is not None
+            ):
+                job.status = "suppressed"
+                job.last_error = "medicine_ready_ineligible"
+                job.locked_at = None
+                job.locked_by = None
+                db.commit()
+                stats["suppressed"] += 1
+                continue
+            hospital = db.scalar(select(Hospital).where(Hospital.hospital_id == job.hospital_id))
+            cred = db.scalar(
+                select(AppointmentTrackingCredential).where(
+                    AppointmentTrackingCredential.hospital_id == job.hospital_id,
+                    AppointmentTrackingCredential.appointment_id == job.appointment_id,
+                )
+            )
+            tracking_url = settings.tracking_base_url
+            if cred is not None:
+                tracking_url = f"{settings.tracking_base_url.rstrip('/')}?ref={cred.tracking_reference}"
+            subject, html_body, text_body = render_medicine_ready_email(
+                hospital_name=hospital.name if hospital else "SayVia Hospital",
+                tracking_url=tracking_url,
+                locale=job.locale,
+            )
+        else:
+            if (
+                appt is None
+                or appt.status not in {"scheduled", "confirmed"}
+                or entry is None
+                or entry.status not in ELIGIBLE_WAITING_STATUSES
+                or pref is None
+                or pref.notification_cycle != job.notification_cycle
+                or not pref.consent_enabled
+                or not pref.email_verified
+                or pref.email != job.recipient_email
+                or pref.opted_out_at is not None
+            ):
+                job.status = "suppressed"
+                job.last_error = "ineligible_at_send_time"
+                job.locked_at = None
+                job.locked_by = None
+                db.commit()
+                stats["suppressed"] += 1
+                continue
 
-        subject, html_body, text_body = render_near_turn_email(
-            hospital_name=hospital.name if hospital else "SayVia Hospital",
-            patients_ahead=ahead,
-            tracking_url=tracking_url,
-            locale=job.locale,
-        )
+            ahead = count_patients_ahead_for_entry(db, entry)
+            if (ctrl is not None and ctrl.is_paused) or ahead > settings.near_turn_threshold:
+                job.status = "suppressed"
+                job.last_error = "temporarily_ineligible"
+                job.locked_at = None
+                job.locked_by = None
+                pref.near_turn_sent_at = None
+                db.commit()
+                stats["suppressed"] += 1
+                continue
+            hospital = db.scalar(select(Hospital).where(Hospital.hospital_id == job.hospital_id))
+            cred = db.scalar(
+                select(AppointmentTrackingCredential).where(
+                    AppointmentTrackingCredential.hospital_id == job.hospital_id,
+                    AppointmentTrackingCredential.appointment_id == job.appointment_id,
+                )
+            )
+            tracking_url = settings.tracking_base_url
+            if cred is not None:
+                tracking_url = f"{settings.tracking_base_url.rstrip('/')}?ref={cred.tracking_reference}"
+
+            subject, html_body, text_body = render_near_turn_email(
+                hospital_name=hospital.name if hospital else "SayVia Hospital",
+                patients_ahead=ahead,
+                tracking_url=tracking_url,
+                locale=job.locale,
+            )
 
         # External HTTP send happens with NO database lock held
         try:

@@ -126,6 +126,7 @@ class PrescriptionItem(Base):
     source_provenance: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
     is_unverified_medication: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     uncertain_flags: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    field_reviews: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False, default=list)
     clinician_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 

@@ -26,6 +26,7 @@ import {
   type DoctorDashboardData,
 } from "@/lib/doctor-api";
 import { connectQueueWebSocket } from "@/lib/queue-api";
+import { fetchDoctorClarifications, resolveDoctorClarification } from "@/lib/pharmacy-api";
 
 function DoctorDashboardInner() {
   const workspace = useContext(StaffWorkspaceContext);
@@ -35,6 +36,17 @@ function DoctorDashboardInner() {
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [clarifications, setClarifications] = useState<
+    Array<{
+      clarification_id: string;
+      pharmacy_order_id: string;
+      prescription_id: string;
+      reason_category: string;
+      explanation: string;
+      status: string;
+      created_at: string;
+    }>
+  >([]);
 
   const hospitalId = workspace?.hospitalId ?? "";
 
@@ -43,8 +55,12 @@ function DoctorDashboardInner() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchDoctorDashboard(hospitalId);
+      const [res, clarRes] = await Promise.all([
+        fetchDoctorDashboard(hospitalId),
+        fetchDoctorClarifications(hospitalId).catch(() => []),
+      ]);
       setData(res);
+      setClarifications(clarRes);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not load doctor workspace.");
     } finally {
@@ -409,6 +425,34 @@ function DoctorDashboardInner() {
               )}
             </section>
           </div>
+
+          {clarifications.length > 0 && (
+            <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 space-y-3">
+              <div className="text-sm font-bold text-amber-950">
+                Pharmacy Clarification Requests ({clarifications.length})
+              </div>
+              <ul className="space-y-2 text-xs">
+                {clarifications.map((c) => (
+                  <li key={c.clarification_id} className="rounded-xl border border-amber-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold uppercase text-amber-900">{c.reason_category.replaceAll("_", " ")}</span>
+                      <p className="text-slate-700 mt-0.5">{c.explanation}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await resolveDoctorClarification(hospitalId, c.clarification_id, "Reviewed and clarified by prescribing doctor");
+                        await loadDashboard();
+                      }}
+                      className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Mark Resolved
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
     </div>

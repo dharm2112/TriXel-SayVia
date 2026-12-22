@@ -11,9 +11,11 @@ from app.api.routes import (
     doctor,
     health,
     hospital,
+    inventory,
     knowledge,
     navigation,
     patients,
+    pharmacy,
     prescriptions,
     queue,
     staff,
@@ -75,4 +77,6 @@ app.include_router(tracking.router, prefix="/api/v1")
 app.include_router(doctor.router, prefix="/api/v1")
 app.include_router(clinical_dictation.router, prefix="/api/v1")
 app.include_router(prescriptions.router, prefix="/api/v1")
+app.include_router(pharmacy.router, prefix="/api/v1")
+app.include_router(inventory.router, prefix="/api/v1")
 app.include_router(voice.router, prefix="/api/v1")

@@ -35,6 +35,7 @@ from app.services.tracking import (
     request_tracking_recovery_by_email,
     resolve_active_tracking_session,
     revoke_tracking_session,
+    update_pharmacy_notification_consent,
     verify_tracking_recovery,
 )
 from app.services.ws_queue import issue_db_ws_ticket, queue_ws_manager
@@ -403,6 +404,30 @@ def patch_notification_consent(
         raise HTTPException(status_code=401, detail={"code": "INVALID_TRACKING_SESSION", "message": "Tracking session is missing or expired."})
     t_session, _cred = resolve_active_tracking_session(db, hospital_id=settings.hospital_id, session_token=x_tracking_session)
     update_notification_consent(
+        db,
+        hospital_id=settings.hospital_id,
+        appointment_id=t_session.appointment_id,
+        consent_enabled=body.consent_enabled,
+    )
+    return get_tracking_view_by_session(db, hospital_id=settings.hospital_id, session_token=x_tracking_session)
+
+
+@router.post("/me/notifications/pharmacy")
+def update_pharmacy_notification_preference(
+    body: NotificationConsentRequest,
+    response: Response,
+    x_tracking_session: str | None = Header(default=None, alias="X-Tracking-Session"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    if not x_tracking_session:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "INVALID_TRACKING_SESSION", "message": "Tracking session is missing or expired."},
+        )
+    t_session, _cred = resolve_active_tracking_session(db, hospital_id=settings.hospital_id, session_token=x_tracking_session)
+    update_pharmacy_notification_consent(
         db,
         hospital_id=settings.hospital_id,
         appointment_id=t_session.appointment_id,

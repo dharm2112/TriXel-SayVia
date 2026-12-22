@@ -16,6 +16,7 @@ from app.services.prescriptions import (
     amend_prescription,
     approve_prescription,
     cancel_prescription,
+    confirm_prescription_item_review,
     get_encounter_prescriptions,
     get_prescription_detail,
     get_prescription_handoff,
@@ -76,6 +77,8 @@ class ApprovePrescriptionRequest(BaseModel):
     expected_record_version: int = Field(..., ge=1)
     confirm: bool
     acknowledge_warnings: bool = False
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    allergy_override_reason: str | None = Field(default=None, max_length=400)
 
 
 class AmendPrescriptionRequest(BaseModel):
@@ -89,6 +92,12 @@ class AmendPrescriptionRequest(BaseModel):
 class CancelPrescriptionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(..., min_length=3, max_length=400)
+
+
+class ConfirmPrescriptionItemReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_record_version: int = Field(..., ge=1)
+    reviewed_fields: list[str] = Field(..., min_length=1)
 
 
 @router.get("/medications/catalog")
@@ -183,6 +192,28 @@ def doctor_get_prescription(
     )
 
 
+@router.post("/prescriptions/{prescription_id}/items/{item_id}/confirm")
+def doctor_confirm_prescription_item_review(
+    prescription_id: UUID,
+    item_id: UUID,
+    payload: ConfirmPrescriptionItemReviewRequest,
+    response: Response,
+    doctor_ctx: DoctorContext = Depends(require_doctor_context("clinical:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return confirm_prescription_item_review(
+        db,
+        hospital_id=doctor_ctx.staff.hospital.hospital_id,
+        prescription_id=prescription_id,
+        item_id=item_id,
+        doctor_id=doctor_ctx.doctor.doctor_id,
+        actor_user_id=doctor_ctx.staff.user.user_id,
+        expected_record_version=payload.expected_record_version,
+        reviewed_fields=payload.reviewed_fields,
+    )
+
+
 @router.post("/prescriptions/{prescription_id}/approve")
 def doctor_approve_prescription(
     prescription_id: UUID,
@@ -203,6 +234,8 @@ def doctor_approve_prescription(
         expected_record_version=payload.expected_record_version,
         confirm=payload.confirm,
         acknowledge_warnings=payload.acknowledge_warnings,
+        idempotency_key=payload.idempotency_key,
+        allergy_override_reason=payload.allergy_override_reason,
     )
 
 

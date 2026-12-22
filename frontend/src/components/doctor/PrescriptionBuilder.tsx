@@ -7,6 +7,7 @@ import {
   amendPrescription,
   approvePrescription,
   cancelPrescription,
+  confirmPrescriptionItemReview,
   fetchPrescriptionPdfBlob,
   listEncounterPrescriptions,
   savePrescriptionDraft,
@@ -425,7 +426,12 @@ export function PrescriptionBuilder({ hospitalId, encounterId, refreshSignal = 0
                 type="text"
                 disabled={isLocked && !showAmendBox}
                 value={item.medication_name}
-                onChange={(e) => updateItem(idx, { medication_name: e.target.value, clinician_confirmed: true })}
+                onChange={(e) =>
+                  updateItem(idx, {
+                    medication_name: e.target.value,
+                    clinician_confirmed: item.uncertain_flags?.length ? false : item.clinician_confirmed,
+                  })
+                }
                 placeholder="Medication name *"
                 className="col-span-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
               />
@@ -433,7 +439,12 @@ export function PrescriptionBuilder({ hospitalId, encounterId, refreshSignal = 0
                 type="text"
                 disabled={isLocked && !showAmendBox}
                 value={item.strength ?? ""}
-                onChange={(e) => updateItem(idx, { strength: e.target.value })}
+                onChange={(e) =>
+                  updateItem(idx, {
+                    strength: e.target.value,
+                    clinician_confirmed: item.uncertain_flags?.length ? false : item.clinician_confirmed,
+                  })
+                }
                 placeholder="Strength (e.g. 500)"
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
               />
@@ -441,7 +452,12 @@ export function PrescriptionBuilder({ hospitalId, encounterId, refreshSignal = 0
                 type="text"
                 disabled={isLocked && !showAmendBox}
                 value={item.strength_unit ?? ""}
-                onChange={(e) => updateItem(idx, { strength_unit: e.target.value })}
+                onChange={(e) =>
+                  updateItem(idx, {
+                    strength_unit: e.target.value,
+                    clinician_confirmed: item.uncertain_flags?.length ? false : item.clinician_confirmed,
+                  })
+                }
                 placeholder="Unit (mg)"
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
               />
@@ -463,7 +479,23 @@ export function PrescriptionBuilder({ hospitalId, encounterId, refreshSignal = 0
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
+              <input
+                type="text"
+                disabled={isLocked && !showAmendBox}
+                value={item.quantity ?? ""}
+                onChange={(e) => updateItem(idx, { quantity: e.target.value })}
+                placeholder="Supply Qty (e.g. 10)"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+              />
+              <input
+                type="text"
+                disabled={isLocked && !showAmendBox}
+                value={item.quantity_unit ?? ""}
+                onChange={(e) => updateItem(idx, { quantity_unit: e.target.value })}
+                placeholder="Qty Unit (tablets)"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+              />
               <input
                 type="text"
                 disabled={isLocked && !showAmendBox}
@@ -490,6 +522,45 @@ export function PrescriptionBuilder({ hospitalId, encounterId, refreshSignal = 0
                 As needed (PRN)
               </label>
             </div>
+            {item.uncertain_flags && item.uncertain_flags.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 px-1">
+                <input
+                  type="checkbox"
+                  disabled={isLocked && !showAmendBox}
+                  checked={Boolean(item.clinician_confirmed)}
+                  onChange={async (e) => {
+                    const checked = e.target.checked;
+                    if (!checked) {
+                      updateItem(idx, { clinician_confirmed: false });
+                      return;
+                    }
+                    if (!activeRx || !item.item_id) {
+                      setErrorMsg("Save draft first before confirming reviewed uncertain fields.");
+                      return;
+                    }
+                    setErrorMsg(null);
+                    try {
+                      const updated = await confirmPrescriptionItemReview(
+                        hospitalId,
+                        activeRx.prescription_id,
+                        item.item_id,
+                        {
+                          expected_record_version: activeRx.record_version,
+                          reviewed_fields: item.uncertain_flags ?? [],
+                        },
+                      );
+                      setActiveRx(updated);
+                      setNotice("Server-authorized field review recorded.");
+                    } catch (err) {
+                      setErrorMsg(
+                        err instanceof Error ? err.message : "Could not record field review.",
+                      );
+                    }
+                  }}
+                />
+                Confirm reviewed uncertain fields ({item.uncertain_flags.join(", ")})
+              </label>
+            )}
           </div>
         ))}
       </div>

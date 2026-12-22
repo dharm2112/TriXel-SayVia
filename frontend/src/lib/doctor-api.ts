@@ -203,6 +203,18 @@ export interface PatientMedicalFile {
       patient_instructions: string | null;
     }>;
   }>;
+  dispense_history?: Array<{
+    dispense_id: string;
+    receipt_reference: string;
+    pharmacy_reference: string;
+    handover_timestamp: string;
+    status: string;
+    items: Array<{
+      medication_name: string;
+      supplied_quantity: string;
+      quantity_unit: string;
+    }>;
+  }>;
 }
 
 export interface DictationTranscribeResponse {
@@ -276,6 +288,7 @@ export interface MedicationCatalogItem {
 }
 
 export interface PrescriptionItemInput {
+  item_id?: string | null;
   medication_catalog_id?: string | null;
   medication_name: string;
   generic_name?: string | null;
@@ -300,6 +313,7 @@ export interface PrescriptionItemInput {
   source_provenance?: string;
   uncertain_flags?: string[];
   clinician_confirmed?: boolean;
+  field_reviews?: Record<string, unknown>;
 }
 
 export interface PrescriptionRecord {
@@ -544,6 +558,23 @@ export function approvePrescription(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export function confirmPrescriptionItemReview(
+  hospitalId: string,
+  prescriptionId: string,
+  itemId: string,
+  payload: { expected_record_version: number; reviewed_fields: string[] },
+): Promise<PrescriptionRecord> {
+  return doctorFetch(
+    `/api/v1/doctor/prescriptions/${prescriptionId}/items/${itemId}/confirm`,
+    hospitalId,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function amendPrescription(

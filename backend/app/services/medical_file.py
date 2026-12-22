@@ -25,6 +25,10 @@ from app.models import (
     PatientMedicationHistory,
     PatientReconciliationEvent,
     PatientVital,
+    PharmacyDispense,
+    PharmacyDispenseItem,
+    PharmacyOrder,
+    PharmacyOrderItem,
     Prescription,
     PrescriptionItem,
     QueueEntry,
@@ -216,6 +220,29 @@ def link_provisional_to_existing_patient(
         raise HTTPException(status_code=409, detail={"code": "SOURCE_ALREADY_VERIFIED", "message": "Cannot overwrite an already verified patient file."})
     if target.status != "active" or target.reconciled_into_patient_id is not None:
         raise HTTPException(status_code=409, detail={"code": "TARGET_INACTIVE", "message": "Target patient file is not active."})
+    if target.identity_verification_status != "verified":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "TARGET_UNVERIFIED", "message": "Target patient identity must be verified before linking."},
+        )
+
+    # Prevent automatic merge if both records already hold independent clinical history
+    src_has_clinical = (
+        db.scalar(select(Encounter.encounter_id).where(Encounter.hospital_id == hospital_id, Encounter.patient_id == source.patient_id).limit(1)) is not None
+        or db.scalar(select(Prescription.prescription_id).where(Prescription.hospital_id == hospital_id, Prescription.patient_id == source.patient_id).limit(1)) is not None
+    )
+    tgt_has_clinical = (
+        db.scalar(select(Encounter.encounter_id).where(Encounter.hospital_id == hospital_id, Encounter.patient_id == target.patient_id).limit(1)) is not None
+        or db.scalar(select(Prescription.prescription_id).where(Prescription.hospital_id == hospital_id, Prescription.patient_id == target.patient_id).limit(1)) is not None
+    )
+    if src_has_clinical and tgt_has_clinical:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "CLINICAL_HISTORY_REQUIRES_REVIEW",
+                "message": "Both records contain independent clinical history and require dedicated clinical review before merging.",
+            },
+        )
 
     # Check appointment overlap conflicts on target patient before re-pointing
     src_appts = db.scalars(
@@ -262,6 +289,36 @@ def link_provisional_to_existing_patient(
     db.execute(
         update(Encounter)
         .where(Encounter.hospital_id == hospital_id, Encounter.patient_id == source.patient_id)
+        .values(patient_id=target.patient_id)
+    )
+    db.execute(
+        update(Prescription)
+        .where(Prescription.hospital_id == hospital_id, Prescription.patient_id == source.patient_id)
+        .values(patient_id=target.patient_id)
+    )
+    db.execute(
+        update(FollowUp)
+        .where(FollowUp.hospital_id == hospital_id, FollowUp.patient_id == source.patient_id)
+        .values(patient_id=target.patient_id)
+    )
+    db.execute(
+        update(PatientAllergy)
+        .where(PatientAllergy.hospital_id == hospital_id, PatientAllergy.patient_id == source.patient_id)
+        .values(patient_id=target.patient_id)
+    )
+    db.execute(
+        update(PatientCondition)
+        .where(PatientCondition.hospital_id == hospital_id, PatientCondition.patient_id == source.patient_id)
+        .values(patient_id=target.patient_id)
+    )
+    db.execute(
+        update(PatientMedicationHistory)
+        .where(PatientMedicationHistory.hospital_id == hospital_id, PatientMedicationHistory.patient_id == source.patient_id)
+        .values(patient_id=target.patient_id)
+    )
+    db.execute(
+        update(PatientVital)
+        .where(PatientVital.hospital_id == hospital_id, PatientVital.patient_id == source.patient_id)
         .values(patient_id=target.patient_id)
     )
 
@@ -602,6 +659,37 @@ def get_patient_medical_file(
                     Prescription.patient_id == canonical_id,
                 )
                 .order_by(Prescription.created_at.desc())
+            ).all()
+        ],
+        "dispense_history": [
+            {
+                "dispense_id": str(disp.dispense_id),
+                "receipt_reference": disp.receipt_reference,
+                "pharmacy_reference": order.pharmacy_reference,
+                "handover_timestamp": _as_utc(disp.handover_timestamp).isoformat(),
+                "status": order.fulfillment_status,
+                "items": [
+                    {
+                        "medication_name": oi.medication_name,
+                        "supplied_quantity": str(di.supplied_quantity),
+                        "quantity_unit": di.quantity_unit,
+                    }
+                    for di, oi in db.execute(
+                        select(PharmacyDispenseItem, PharmacyOrderItem)
+                        .join(PharmacyOrderItem, PharmacyOrderItem.pharmacy_order_item_id == PharmacyDispenseItem.pharmacy_order_item_id)
+                        .where(PharmacyDispenseItem.dispense_id == disp.dispense_id)
+                    ).all()
+                ],
+            }
+            for disp, order in db.execute(
+                select(PharmacyDispense, PharmacyOrder)
+                .join(PharmacyOrder, PharmacyOrder.pharmacy_order_id == PharmacyDispense.pharmacy_order_id)
+                .where(
+                    PharmacyOrder.hospital_id == hospital_id,
+                    PharmacyOrder.patient_id == canonical_id,
+                )
+                .order_by(PharmacyDispense.handover_timestamp.desc())
+                .limit(20)
             ).all()
         ],
     }

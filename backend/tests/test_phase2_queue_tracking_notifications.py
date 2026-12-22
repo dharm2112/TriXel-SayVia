@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import re
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
@@ -44,7 +45,12 @@ def _create_doctor_and_slots(db: Session, *, hospital_id: UUID, dept_id: UUID, n
     )
     db.add(doc)
     db.flush()
-    base = datetime.now(timezone.utc) + timedelta(minutes=30)
+    local_tz = ZoneInfo("Asia/Kolkata")
+    now_local = datetime.now(timezone.utc).astimezone(local_tz)
+    candidate_base = now_local + timedelta(minutes=30)
+    if (candidate_base + timedelta(minutes=30 * count)).date() != candidate_base.date():
+        candidate_base = datetime.combine(now_local.date() + timedelta(days=1), time(10, 0), tzinfo=local_tz)
+    base = candidate_base.astimezone(timezone.utc)
     slots: list[AppointmentSlot] = []
     for i in range(count):
         sl = AppointmentSlot(
