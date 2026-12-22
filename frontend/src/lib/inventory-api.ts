@@ -176,13 +176,43 @@ export function fetchInventoryDashboard(hospitalId: string): Promise<InventoryDa
 
 export function updateInventoryConfig(
   hospitalId: string,
-  payload: { inventory_enabled: boolean; enforce_strict_mapping: boolean },
-): Promise<{ hospital_id: string; inventory_enabled: boolean; enforce_strict_mapping: boolean }> {
+  payload: {
+    inventory_enabled: boolean;
+    enforce_strict_mapping: boolean;
+    require_barcode_on_dispense?: boolean;
+    enforce_readiness_check?: boolean;
+  },
+): Promise<{
+  hospital_id: string;
+  inventory_enabled: boolean;
+  enforce_strict_mapping: boolean;
+  require_barcode_on_dispense?: boolean;
+}> {
   return invFetch("/api/v1/inventory/config", hospitalId, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export function fetchCutoverReadiness(hospitalId: string): Promise<{
+  ready_for_activation: boolean;
+  safe_for_deactivation: boolean;
+  blockers: string[];
+  warnings: string[];
+  inventory_enabled: boolean;
+  require_barcode_on_dispense: boolean;
+  metrics: {
+    active_products: number;
+    verified_mapped_products: number;
+    active_dispensable_locations: number;
+    active_reservations: number;
+    open_pharmacy_orders: number;
+    missing_expiry_batches: number;
+    ledger_consistent: boolean;
+  };
+}> {
+  return invFetch("/api/v1/inventory/cutover-readiness", hospitalId);
 }
 
 export function fetchInventoryLocations(hospitalId: string): Promise<InventoryLocationRecord[]> {
@@ -288,6 +318,157 @@ export function receivePurchaseOrderGoods(
 
 export function reserveOrderInventory(hospitalId: string, orderId: string): Promise<Record<string, unknown>> {
   return invFetch(`/api/v1/inventory/reservations/orders/${orderId}`, hospitalId, { method: "POST" });
+}
+
+export function renewOrderReservation(hospitalId: string, orderId: string): Promise<Record<string, unknown>> {
+  return invFetch(`/api/v1/inventory/reservations/orders/${orderId}/renew`, hospitalId, { method: "POST" });
+}
+
+export function releaseOrderReservation(
+  hospitalId: string,
+  orderId: string,
+  reason: string,
+): Promise<{ pharmacy_order_id: string; released_count: number }> {
+  return invFetch(`/api/v1/inventory/reservations/orders/${orderId}/release`, hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function expireOverdueReservations(hospitalId: string): Promise<{ expired_reservations: number; released_items: number }> {
+  return invFetch("/api/v1/inventory/reservations/expire-overdue", hospitalId, { method: "POST" });
+}
+
+export function fetchReservations(hospitalId: string, status?: string): Promise<Array<Record<string, unknown>>> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return invFetch(`/api/v1/inventory/reservations${qs}`, hospitalId);
+}
+
+export function fetchBatches(hospitalId: string, status?: string): Promise<Array<Record<string, unknown>>> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return invFetch(`/api/v1/inventory/batches${qs}`, hospitalId);
+}
+
+export function fetchStockCounts(hospitalId: string): Promise<Array<Record<string, unknown>>> {
+  return invFetch("/api/v1/inventory/counts", hospitalId);
+}
+
+export function createStockCount(
+  hospitalId: string,
+  payload: { scope_type: string; location_id?: string | null; product_id?: string | null },
+): Promise<Record<string, unknown>> {
+  return invFetch("/api/v1/inventory/counts", hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function closeStockCount(
+  hospitalId: string,
+  countId: string,
+  payload: {
+    items: Array<{ count_item_id: string; counted_quantity: string }>;
+    auto_adjust_discrepancies: boolean;
+    reason: string;
+  },
+): Promise<Record<string, unknown>> {
+  return invFetch(`/api/v1/inventory/counts/${countId}/close`, hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAdjustments(hospitalId: string): Promise<Array<Record<string, unknown>>> {
+  return invFetch("/api/v1/inventory/adjustments", hospitalId);
+}
+
+export function createStockAdjustment(
+  hospitalId: string,
+  payload: {
+    product_id: string;
+    batch_id: string;
+    location_id: string;
+    category: string;
+    signed_quantity: string;
+    reason: string;
+  },
+): Promise<Record<string, unknown>> {
+  return invFetch("/api/v1/inventory/adjustments", hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function approveStockAdjustment(hospitalId: string, adjustmentId: string): Promise<Record<string, unknown>> {
+  return invFetch(`/api/v1/inventory/adjustments/${adjustmentId}/approve`, hospitalId, { method: "POST" });
+}
+
+export function rejectStockAdjustment(
+  hospitalId: string,
+  adjustmentId: string,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  return invFetch(`/api/v1/inventory/adjustments/${adjustmentId}/reject`, hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export function fetchTransfers(hospitalId: string): Promise<Array<Record<string, unknown>>> {
+  return invFetch("/api/v1/inventory/transfers", hospitalId);
+}
+
+export function createStockTransfer(
+  hospitalId: string,
+  payload: {
+    source_location_id: string;
+    destination_location_id: string;
+    product_id: string;
+    batch_id: string;
+    quantity: string;
+    notes?: string;
+  },
+): Promise<Record<string, unknown>> {
+  return invFetch("/api/v1/inventory/transfers", hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchRecalls(hospitalId: string): Promise<Array<Record<string, unknown>>> {
+  return invFetch("/api/v1/inventory/recalls", hospitalId);
+}
+
+export function recordQuarantineDisposition(
+  hospitalId: string,
+  batchId: string,
+  payload: { location_id: string; disposition_type: "supplier_return" | "disposal"; quantity: string; reason: string },
+): Promise<Record<string, unknown>> {
+  return invFetch(`/api/v1/inventory/batches/${batchId}/quarantine-disposition`, hospitalId, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMovements(
+  hospitalId: string,
+  productId?: string,
+  limit: number = 50,
+): Promise<Array<Record<string, unknown>>> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (productId) qs.set("product_id", productId);
+  return invFetch(`/api/v1/inventory/movements?${qs.toString()}`, hospitalId);
+}
+
+export function fetchAlerts(hospitalId: string): Promise<Array<Record<string, unknown>>> {
+  return invFetch("/api/v1/inventory/alerts", hospitalId);
 }
 
 export function fetchLedgerReconciliation(

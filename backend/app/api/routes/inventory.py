@@ -19,12 +19,15 @@ from app.services.inventory import (
     create_inventory_location,
     create_inventory_product,
     evaluate_product_and_expiry_alerts,
+    expire_stale_reservations,
+    get_cutover_readiness,
     get_inventory_dashboard,
     get_product_stock_summary,
     list_inventory_locations,
     list_inventory_products,
     lookup_product_or_batch_by_barcode,
     release_reservations_for_order,
+    renew_reservation_for_pharmacy_order,
     reserve_inventory_for_pharmacy_order,
     verify_ledger_reconciliation,
 )
@@ -37,9 +40,16 @@ from app.services.inventory_ops import (
     create_stock_count,
     create_supplier,
     issue_batch_recall,
+    list_adjustments,
     list_purchase_orders,
+    list_recalls,
+    list_reservations,
+    list_stock_counts,
     list_suppliers,
+    list_transfers,
     receive_purchase_order_goods,
+    record_quarantine_disposition,
+    reject_stock_adjustment,
     submit_and_close_stock_count,
     transfer_stock_between_locations,
 )
@@ -51,6 +61,9 @@ class InventoryConfigInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     inventory_enabled: bool = True
     enforce_strict_mapping: bool = True
+    require_barcode_on_dispense: bool | None = None
+    enforce_readiness_check: bool = True
+    reason: str | None = Field(default=None, max_length=400)
 
 
 class LocationCreateInput(BaseModel):
@@ -198,7 +211,20 @@ def update_inventory_config(
         actor_user_id=staff.user.user_id,
         enabled=payload.inventory_enabled,
         enforce_strict_mapping=payload.enforce_strict_mapping,
+        require_barcode_on_dispense=payload.require_barcode_on_dispense,
+        enforce_readiness_check=True if payload.inventory_enabled else False,
+        reason=payload.reason,
     )
+
+
+@router.get("/cutover-readiness")
+def cutover_readiness(
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:read")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return get_cutover_readiness(db, hospital_id=staff.hospital.hospital_id)
 
 
 @router.get("/dashboard")
@@ -445,9 +471,67 @@ def post_reserve_order(
     )
 
 
+class ReservationReleaseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(..., min_length=5, max_length=300)
+
+
+class AdjustmentRejectInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(..., min_length=5, max_length=300)
+
+
+class QuarantineDispositionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    location_id: UUID
+    disposition_type: str = Field(..., max_length=32)
+    quantity: str = Field(..., min_length=1, max_length=32)
+    reason: str = Field(..., min_length=5, max_length=400)
+
+
+@router.get("/reservations")
+def get_reservations(
+    response: Response,
+    status: str | None = Query(default=None, max_length=32),
+    staff: StaffContext = Depends(require_permission("inventory:read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    response.headers["Cache-Control"] = "no-store"
+    return list_reservations(db, staff.hospital.hospital_id, status_filter=status)
+
+
+@router.post("/reservations/expire-overdue")
+def post_expire_overdue_reservations(
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:reserve")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return expire_stale_reservations(db, hospital_id=staff.hospital.hospital_id, commit=True)
+
+
+@router.post("/reservations/orders/{order_id}/renew")
+def post_renew_order_reservation(
+    order_id: UUID,
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:reserve")),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return renew_reservation_for_pharmacy_order(
+        db,
+        hospital_id=staff.hospital.hospital_id,
+        order_id=order_id,
+        actor_user_id=staff.user.user_id,
+        ttl_minutes=settings.inventory_default_reservation_ttl_minutes,
+    )
+
+
 @router.post("/reservations/orders/{order_id}/release")
 def post_release_order(
     order_id: UUID,
+    payload: ReservationReleaseInput,
     response: Response,
     staff: StaffContext = Depends(require_permission("inventory:reserve")),
     db: Session = Depends(get_db),
@@ -458,9 +542,19 @@ def post_release_order(
         hospital_id=staff.hospital.hospital_id,
         order_id=order_id,
         actor_user_id=staff.user.user_id,
-        release_reason="manual_release",
+        release_reason=payload.reason.strip(),
     )
     return {"pharmacy_order_id": str(order_id), "released_count": released}
+
+
+@router.get("/counts")
+def get_stock_counts(
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    response.headers["Cache-Control"] = "no-store"
+    return list_stock_counts(db, staff.hospital.hospital_id)
 
 
 @router.post("/counts")
@@ -501,6 +595,16 @@ def post_close_stock_count(
     )
 
 
+@router.get("/adjustments")
+def get_adjustments(
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    response.headers["Cache-Control"] = "no-store"
+    return list_adjustments(db, staff.hospital.hospital_id)
+
+
 @router.post("/adjustments")
 def post_adjustment(
     payload: AdjustmentCreateInput,
@@ -533,6 +637,34 @@ def post_approve_adjustment(
     )
 
 
+@router.post("/adjustments/{adjustment_id}/reject")
+def post_reject_adjustment(
+    adjustment_id: UUID,
+    payload: AdjustmentRejectInput,
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:adjust:approve")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return reject_stock_adjustment(
+        db,
+        hospital_id=staff.hospital.hospital_id,
+        adjustment_id=adjustment_id,
+        actor_user_id=staff.user.user_id,
+        reason=payload.reason,
+    )
+
+
+@router.get("/transfers")
+def get_transfers(
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    response.headers["Cache-Control"] = "no-store"
+    return list_transfers(db, staff.hospital.hospital_id)
+
+
 @router.post("/transfers")
 def post_transfer(
     payload: TransferCreateInput,
@@ -546,6 +678,37 @@ def post_transfer(
         hospital_id=staff.hospital.hospital_id,
         actor_user_id=staff.user.user_id,
         **payload.model_dump(),
+    )
+
+
+@router.get("/recalls")
+def get_recalls(
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:read")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    response.headers["Cache-Control"] = "no-store"
+    return list_recalls(db, staff.hospital.hospital_id)
+
+
+@router.post("/batches/{batch_id}/quarantine-disposition")
+def post_quarantine_disposition(
+    batch_id: UUID,
+    payload: QuarantineDispositionInput,
+    response: Response,
+    staff: StaffContext = Depends(require_permission("inventory:adjust:approve")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return record_quarantine_disposition(
+        db,
+        hospital_id=staff.hospital.hospital_id,
+        batch_id=batch_id,
+        location_id=payload.location_id,
+        actor_user_id=staff.user.user_id,
+        disposition_type=payload.disposition_type,
+        quantity=payload.quantity,
+        reason=payload.reason,
     )
 
 

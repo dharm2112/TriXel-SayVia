@@ -169,8 +169,12 @@ class WebSocketTicket(Base):
 
     ticket_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     hospital_id: Mapped[UUID] = mapped_column(ForeignKey("hospitals.hospital_id", ondelete="CASCADE"), nullable=False)
-    appointment_id: Mapped[UUID] = mapped_column(ForeignKey("appointments.appointment_id", ondelete="CASCADE"), nullable=False)
+    appointment_id: Mapped[UUID | None] = mapped_column(ForeignKey("appointments.appointment_id", ondelete="CASCADE"), nullable=True)
     doctor_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    audience: Mapped[str] = mapped_column(String(32), nullable=False, default="patient")
+    staff_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("staff_users.user_id", ondelete="CASCADE"), nullable=True)
+    staff_session_id: Mapped[UUID | None] = mapped_column(ForeignKey("staff_sessions.session_id", ondelete="CASCADE"), nullable=True)
+    role: Mapped[str | None] = mapped_column(String(48), nullable=True)
     ticket_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

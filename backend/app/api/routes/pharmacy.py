@@ -60,6 +60,9 @@ class DispenseItemInput(BaseModel):
     medication_identity_reference: str | None = Field(default=None, max_length=200)
     batch_reference: str | None = Field(default=None, max_length=64)
     scanned_barcode: str | None = Field(default=None, max_length=128)
+    scanned_batch_number: str | None = Field(default=None, max_length=80)
+    batch_scans: list[dict[str, str]] | None = None
+    barcode_override_reason: str | None = Field(default=None, max_length=300)
 
 
 class DispenseOrderRequest(BaseModel):
@@ -192,6 +195,9 @@ def pharmacy_dispense_order(
     settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
+    from app.auth.permissions import ROLE_PERMISSIONS, StaffRole
+
+    perms = ROLE_PERMISSIONS.get(StaffRole(staff.membership.role), frozenset())
     return dispense_medications_atomic(
         db,
         settings=settings,
@@ -203,6 +209,7 @@ def pharmacy_dispense_order(
         verification_method=payload.verification_method,
         items=[i.model_dump(mode="json") for i in payload.items],
         idempotency_key=idempotency_key,
+        can_override_barcode=("inventory:barcode:override" in perms),
     )
 
 

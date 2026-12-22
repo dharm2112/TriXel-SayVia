@@ -24,9 +24,13 @@ PG_QUEUE_CHANNEL = "sayvia_queue_events"
 @dataclass
 class WsTicketRecord:
     hospital_id: UUID
-    appointment_id: UUID
+    appointment_id: UUID | None
     doctor_id: UUID | None
     expires_at: datetime
+    audience: str = "patient"
+    staff_user_id: UUID | None = None
+    staff_session_id: UUID | None = None
+    role: str | None = None
 
 
 class WsTicketStore:
@@ -76,8 +80,12 @@ def issue_db_ws_ticket(
     db: Session,
     *,
     hospital_id: UUID,
-    appointment_id: UUID,
+    appointment_id: UUID | None = None,
     doctor_id: UUID | None = None,
+    audience: str = "patient",
+    staff_user_id: UUID | None = None,
+    staff_session_id: UUID | None = None,
+    role: str | None = None,
     ttl_seconds: int = 60,
 ) -> str:
     """Issue a DB-backed, single-use, cross-instance WebSocket ticket."""
@@ -94,6 +102,10 @@ def issue_db_ws_ticket(
             hospital_id=hospital_id,
             appointment_id=appointment_id,
             doctor_id=doctor_id,
+            audience=audience,
+            staff_user_id=staff_user_id,
+            staff_session_id=staff_session_id,
+            role=role,
             ticket_hash=ticket_hash,
             expires_at=now + timedelta(seconds=ttl_seconds),
         )
@@ -109,7 +121,7 @@ def consume_db_ws_ticket(
     hospital_id: UUID | None = None,
 ) -> WsTicketRecord | None:
     """Atomically consume a single-use WebSocket ticket across any backend instance."""
-    from app.models import WebSocketTicket
+    from app.models import HospitalMembership, StaffSession, StaffUser, WebSocketTicket
 
     cleaned = raw_ticket.strip()
     if not cleaned:
@@ -129,6 +141,10 @@ def consume_db_ws_ticket(
             WebSocketTicket.appointment_id,
             WebSocketTicket.doctor_id,
             WebSocketTicket.expires_at,
+            WebSocketTicket.audience,
+            WebSocketTicket.staff_user_id,
+            WebSocketTicket.staff_session_id,
+            WebSocketTicket.role,
         )
     )
     if hospital_id is not None:
@@ -137,12 +153,40 @@ def consume_db_ws_ticket(
     db.commit()
     if row is None:
         return None
-    return WsTicketRecord(
+
+    rec = WsTicketRecord(
         hospital_id=row[0],
         appointment_id=row[1],
         doctor_id=row[2],
         expires_at=row[3],
+        audience=row[4] or "patient",
+        staff_user_id=row[5],
+        staff_session_id=row[6],
+        role=row[7],
     )
+    # Staff tickets must still have an active user, unrevoked session, and matching active hospital membership
+    if rec.audience != "patient":
+        if rec.staff_user_id is None or rec.staff_session_id is None:
+            return None
+        user = db.get(StaffUser, rec.staff_user_id)
+        sess = db.get(StaffSession, rec.staff_session_id)
+        if user is None or not user.is_active:
+            return None
+        sess_exp = sess.expires_at.replace(tzinfo=timezone.utc) if sess and sess.expires_at.tzinfo is None else (sess.expires_at if sess else None)
+        if sess is None or sess.revoked_at is not None or sess_exp is None or sess_exp <= now:
+            return None
+        from sqlalchemy import select
+
+        membership = db.scalar(
+            select(HospitalMembership).where(
+                HospitalMembership.hospital_id == rec.hospital_id,
+                HospitalMembership.user_id == rec.staff_user_id,
+                HospitalMembership.is_active.is_(True),
+            )
+        )
+        if membership is None or (rec.role and membership.role != rec.role):
+            return None
+    return rec
 
 
 @dataclass(eq=False)
@@ -150,6 +194,72 @@ class _Subscriber:
     websocket: WebSocket
     doctor_id: UUID | None = None
     appointment_id: UUID | None = None
+    audience: str = "public"
+    staff_user_id: UUID | None = None
+    role: str | None = None
+
+
+PHARMACIST_INVENTORY_EVENTS = frozenset({
+    "inventory.stock_updated",
+    "inventory.batch_recalled",
+    "inventory.recall_issued",
+    "inventory.stock_reserved",
+    "inventory.reservation_created",
+    "inventory.reservation_expired",
+    "inventory.reservation_renewed",
+    "inventory.reservation_released",
+})
+
+PATIENT_BILLING_EVENTS = frozenset({
+    "billing.charge_created",
+    "billing.invoice_issued",
+    "billing.payment_pending",
+    "billing.payment_confirmed",
+    "billing.payment_failed",
+    "billing.refund_confirmed",
+    "billing.balance_updated",
+})
+
+
+def _is_event_allowed_for_subscriber(
+    sub: _Subscriber,
+    event_name: str,
+    *,
+    appointment_id: UUID | None = None,
+) -> bool:
+    if sub.audience == "public":
+        return event_name == "queue.updated"
+    if sub.audience == "patient":
+        if event_name == "queue.updated":
+            return True
+        if (
+            event_name in {"tracking.updated", "pharmacy.ready", "pharmacy.dispensed", "pharmacy.partially_dispensed"}
+            or event_name in PATIENT_BILLING_EVENTS
+        ):
+            return sub.appointment_id is not None and appointment_id is not None and sub.appointment_id == appointment_id
+        return False
+    if sub.audience == "doctor":
+        return event_name == "queue.updated" or event_name.startswith(("clinical.", "prescription.", "pharmacy."))
+    if sub.audience == "receptionist":
+        return (
+            event_name == "queue.updated"
+            or event_name.startswith(("appointment.", "tracking."))
+            or event_name in {"billing.charge_created", "billing.invoice_issued", "billing.payment_confirmed", "billing.balance_updated"}
+        )
+    if sub.audience == "pharmacist":
+        return (
+            event_name == "queue.updated"
+            or event_name.startswith(("pharmacy.", "prescription."))
+            or event_name in PHARMACIST_INVENTORY_EVENTS
+            or event_name in {"billing.charge_created", "billing.invoice_issued", "billing.payment_confirmed"}
+        )
+    if sub.audience == "inventory_manager":
+        return event_name.startswith(("inventory.", "pharmacy."))
+    if sub.audience in {"cashier", "billing_manager", "accountant"}:
+        return event_name == "queue.updated" or event_name.startswith("billing.")
+    if sub.audience == "hospital_admin":
+        return event_name == "queue.updated" or event_name.startswith(("inventory.", "pharmacy.", "appointment.", "prescription.", "billing."))
+    return False
 
 
 class QueueConnectionManager:
@@ -159,6 +269,7 @@ class QueueConnectionManager:
         self._connections: dict[UUID, set[_Subscriber]] = defaultdict(set)
         self._lock = Lock()
         self._seq = 0
+        self._worker_epoch = uuid4().hex[:8]
         self._pg_dsn: str | None = None
         self._listener_thread: Thread | None = None
         self._listener_active = False
@@ -233,9 +344,19 @@ class QueueConnectionManager:
         *,
         doctor_id: UUID | None = None,
         appointment_id: UUID | None = None,
+        audience: str = "public",
+        staff_user_id: UUID | None = None,
+        role: str | None = None,
     ) -> _Subscriber:
         await websocket.accept()
-        sub = _Subscriber(websocket=websocket, doctor_id=doctor_id, appointment_id=appointment_id)
+        sub = _Subscriber(
+            websocket=websocket,
+            doctor_id=doctor_id,
+            appointment_id=appointment_id,
+            audience=audience,
+            staff_user_id=staff_user_id,
+            role=role,
+        )
         with self._lock:
             self._connections[hospital_id].add(sub)
         return sub
@@ -265,11 +386,16 @@ class QueueConnectionManager:
 
         enriched = {
             **payload,
+            "event_id": str(uuid4()),
+            "worker_epoch": self._worker_epoch,
             "seq": seq,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
+        event_name = str(payload.get("event") or "")
         stale: list[WebSocket] = []
         for sub in targets:
+            if not _is_event_allowed_for_subscriber(sub, event_name, appointment_id=appointment_id):
+                continue
             if sub.appointment_id is not None and appointment_id is not None and sub.appointment_id != appointment_id:
                 continue
             if sub.doctor_id is not None and doctor_id is not None and sub.doctor_id != doctor_id:

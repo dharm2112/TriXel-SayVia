@@ -301,7 +301,25 @@ async def start_or_resume_encounter(
         details={"appointment_id": str(appointment_id)},
         commit=False,
     )
+    from app.services.billing_pricing import emit_billing_ws_event, record_consultation_charges_for_appointment
+
+    created_charges = record_consultation_charges_for_appointment(
+        db,
+        hospital_id=hospital_id,
+        appointment_id=appointment_id,
+        actor_user_id=actor_user_id,
+        encounter_id=enc.encounter_id,
+        is_followup=(encounter_type == "follow_up"),
+        commit=False,
+    )
     db.commit()
+    for ch in created_charges:
+        emit_billing_ws_event(
+            hospital_id,
+            "billing.charge_created",
+            {"charge_id": str(ch.charge_id), "patient_id": str(ch.patient_id), "net_amount": str(ch.net_amount)},
+            appointment_id=appointment_id,
+        )
     db.refresh(enc)
 
     if queue_entry is not None:

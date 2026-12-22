@@ -11,6 +11,7 @@ import {
   scanPharmacyQr,
   type PharmacyDashboardData,
 } from "@/lib/pharmacy-api";
+import { connectQueueWebSocket, fetchStaffWsTicket } from "@/lib/queue-api";
 
 const STATUS_TABS = [
   { key: "", label: "All Orders" },
@@ -141,6 +142,36 @@ function PharmacyDashboardInner() {
       cancelled = true;
     };
   }, [hospitalId, statusFilter, searchQuery]);
+
+  useEffect(() => {
+    if (!hospitalId) return;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    const stopWs = connectQueueWebSocket(() => {}, {
+      hospitalId,
+      getWsTicket: () => fetchStaffWsTicket(hospitalId),
+      onAnyEvent: (ev) => {
+        const evt = typeof ev.event === "string" ? ev.event : "";
+        if (evt.startsWith("pharmacy.") || evt.startsWith("inventory.")) {
+          void loadDashboard();
+        }
+      },
+      onReconnect: () => {
+        void loadDashboard();
+      },
+      onStatusChange: (status) => {
+        if (status === "polling" && !fallbackTimer) {
+          fallbackTimer = setInterval(() => void loadDashboard(), 25000);
+        } else if (status === "connected" && fallbackTimer) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+      },
+    });
+    return () => {
+      stopWs();
+      if (fallbackTimer) clearInterval(fallbackTimer);
+    };
+  }, [hospitalId, loadDashboard]);
 
   const handleScanSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -108,6 +108,16 @@ class Settings(BaseSettings):
     inventory_default_reservation_ttl_minutes: int = Field(default=120, ge=5, le=1440)
     inventory_min_shelf_life_days: int = Field(default=7, ge=0, le=365)
 
+    # Phase 7.5: Payment Gateway & Environment Separation
+    payment_provider: Literal["disabled", "fake_local", "razorpay"] = "disabled"
+    payment_mode: Literal["test", "live"] = "test"
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: SecretStr | None = None
+    razorpay_webhook_secret: SecretStr | None = None
+    razorpay_base_url: str = "https://api.razorpay.com/v1"
+    payment_order_ttl_minutes: int = Field(default=30, ge=5, le=120)
+    payment_timeout_seconds: float = Field(default=15.0, gt=1.0, le=60.0)
+
     @model_validator(mode="after")
     def validate_auth_configuration(self) -> "Settings":
         if self.session_secret is None or len(self.session_secret) < 32:
@@ -154,6 +164,7 @@ class Settings(BaseSettings):
         for field_name, raw_url in (
             ("GROQ_BASE_URL", self.groq_base_url),
             ("GEMINI_BASE_URL", self.gemini_base_url),
+            ("RAZORPAY_BASE_URL", self.razorpay_base_url),
         ):
             parsed_url = urlsplit(raw_url)
             if (
@@ -167,6 +178,17 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"{field_name} must be an HTTPS URL without credentials or query parameters."
                 )
+
+        if self.app_environment == "production" and self.payment_provider == "fake_local":
+            raise ValueError("Production cannot use PAYMENT_PROVIDER=fake_local.")
+        if self.app_environment == "production" and self.payment_provider == "razorpay" and self.payment_mode == "live":
+            key_id = (self.razorpay_key_id or "").strip()
+            key_sec = self.razorpay_key_secret.get_secret_value().strip() if self.razorpay_key_secret else ""
+            wh_sec = self.razorpay_webhook_secret.get_secret_value().strip() if self.razorpay_webhook_secret else ""
+            if not key_id or not key_sec or not wh_sec:
+                raise ValueError("Live Razorpay mode in production requires RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET.")
+            if not key_id.startswith("rzp_live_"):
+                raise ValueError("Live Razorpay mode requires an rzp_live_ key_id.")
         return self
 
 

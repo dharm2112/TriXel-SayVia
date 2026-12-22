@@ -66,6 +66,16 @@ export interface PharmacyOrderItemDetail {
     suggested_expiry_date?: string | null;
     suggested_location?: string | null;
     suggested_rack?: string | null;
+    reserved_batches?: Array<{
+      reservation_item_id: string;
+      batch_id: string;
+      batch_number: string | null;
+      expiry_date: string | null;
+      reserved_quantity: string;
+      consumed_quantity: string;
+      remaining_quantity: string;
+      unit: string;
+    }>;
   };
 }
 
@@ -217,6 +227,10 @@ export function dispensePharmacyOrder(
       quantity_unit: string;
       medication_identity_reference?: string;
       batch_reference?: string;
+      scanned_barcode?: string;
+      scanned_batch_number?: string;
+      barcode_override_reason?: string;
+      batch_scans?: Array<{ batch_number: string; scanned_barcode: string }>;
     }>;
   },
 ): Promise<PharmacyOrderDetail> {

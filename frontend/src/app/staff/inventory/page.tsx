@@ -9,6 +9,7 @@ import {
   ClipboardList,
   MapPin,
   MessageSquare,
+  Mic,
   PackagePlus,
   RefreshCw,
   Search,
@@ -17,17 +18,25 @@ import {
 } from "lucide-react";
 
 import { StaffWorkspace, StaffWorkspaceContext } from "@/app/staff/staff-workspace";
+import { InventoryOperationsPanel } from "@/components/inventory/InventoryOperationsPanel";
 import {
   approvePurchaseOrder,
   createInventoryLocation,
   createInventoryProduct,
   createInventorySupplier,
   createPurchaseOrder,
+  fetchAdjustments,
+  fetchCutoverReadiness,
   fetchInventoryDashboard,
   fetchInventoryLocations,
   fetchInventorySuppliers,
   fetchLedgerReconciliation,
+  fetchMovements,
   fetchPurchaseOrders,
+  fetchRecalls,
+  fetchReservations,
+  fetchStockCounts,
+  fetchTransfers,
   issueBatchRecall,
   lookupInventoryBarcode,
   queryInventoryVoice,
@@ -38,8 +47,9 @@ import {
   type InventorySupplierRecord,
   type PurchaseOrderRecord,
 } from "@/lib/inventory-api";
+import { connectQueueWebSocket, fetchStaffWsTicket } from "@/lib/queue-api";
 
-type TabKey = "overview" | "products" | "locations" | "procurement" | "reconciliation";
+type TabKey = "overview" | "products" | "locations" | "procurement" | "operations" | "reservations" | "reconciliation";
 
 function InventoryWorkspaceInner() {
   const workspace = useContext(StaffWorkspaceContext);
@@ -50,6 +60,30 @@ function InventoryWorkspaceInner() {
   const [locations, setLocations] = useState<InventoryLocationRecord[]>([]);
   const [suppliers, setSuppliers] = useState<InventorySupplierRecord[]>([]);
   const [pos, setPos] = useState<PurchaseOrderRecord[]>([]);
+  const [counts, setCounts] = useState<Array<Record<string, unknown>>>([]);
+  const [adjustments, setAdjustments] = useState<Array<Record<string, unknown>>>([]);
+  const [transfers, setTransfers] = useState<Array<Record<string, unknown>>>([]);
+  const [recalls, setRecalls] = useState<Array<Record<string, unknown>>>([]);
+  const [reservations, setReservations] = useState<Array<Record<string, unknown>>>([]);
+  const [movements, setMovements] = useState<Array<Record<string, unknown>>>([]);
+  const [cutover, setCutover] = useState<{
+    ready_for_activation: boolean;
+    safe_for_deactivation: boolean;
+    blockers: string[];
+    warnings: string[];
+    inventory_enabled: boolean;
+    require_barcode_on_dispense: boolean;
+    metrics: {
+      active_products: number;
+      verified_mapped_products: number;
+      active_dispensable_locations: number;
+      active_reservations: number;
+      open_pharmacy_orders: number;
+      missing_expiry_batches: number;
+      ledger_consistent: boolean;
+    };
+  } | null>(null);
+  const [listening, setListening] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [barcodeInput, setBarcodeInput] = useState("");
   const [barcodeResult, setBarcodeResult] = useState<string | null>(null);
@@ -91,16 +125,30 @@ function InventoryWorkspaceInner() {
     if (!hospitalId) return;
     setErrorMsg(null);
     try {
-      const [d, locs, sups, poList] = await Promise.all([
+      const [d, locs, sups, poList, cnts, adjs, trs, rcls, ress, movs, cut] = await Promise.all([
         fetchInventoryDashboard(hospitalId),
         fetchInventoryLocations(hospitalId),
         fetchInventorySuppliers(hospitalId).catch(() => []),
         fetchPurchaseOrders(hospitalId).catch(() => []),
+        fetchStockCounts(hospitalId).catch(() => []),
+        fetchAdjustments(hospitalId).catch(() => []),
+        fetchTransfers(hospitalId).catch(() => []),
+        fetchRecalls(hospitalId).catch(() => []),
+        fetchReservations(hospitalId).catch(() => []),
+        fetchMovements(hospitalId, undefined, 100).catch(() => []),
+        fetchCutoverReadiness(hospitalId).catch(() => null),
       ]);
       setDashboard(d);
       setLocations(locs);
       setSuppliers(sups);
       setPos(poList);
+      setCounts(cnts);
+      setAdjustments(adjs);
+      setTransfers(trs);
+      setRecalls(rcls);
+      setReservations(ress);
+      setMovements(movs);
+      setCutover(cut);
       if (!recLocId && locs.length > 0) setRecLocId(locs[0].location_id);
       if (!poSupId && sups.length > 0) setPoSupId(sups[0].supplier_id);
       if (!poProdId && d.products.length > 0) setPoProdId(d.products[0].product_id);
@@ -117,13 +165,27 @@ function InventoryWorkspaceInner() {
       fetchInventoryLocations(hospitalId),
       fetchInventorySuppliers(hospitalId).catch(() => []),
       fetchPurchaseOrders(hospitalId).catch(() => []),
+      fetchStockCounts(hospitalId).catch(() => []),
+      fetchAdjustments(hospitalId).catch(() => []),
+      fetchTransfers(hospitalId).catch(() => []),
+      fetchRecalls(hospitalId).catch(() => []),
+      fetchReservations(hospitalId).catch(() => []),
+      fetchMovements(hospitalId, undefined, 100).catch(() => []),
+      fetchCutoverReadiness(hospitalId).catch(() => null),
     ])
-      .then(([d, locs, sups, poList]) => {
+      .then(([d, locs, sups, poList, cnts, adjs, trs, rcls, ress, movs, cut]) => {
         if (cancelled) return;
         setDashboard(d);
         setLocations(locs);
         setSuppliers(sups);
         setPos(poList);
+        setCounts(cnts);
+        setAdjustments(adjs);
+        setTransfers(trs);
+        setRecalls(rcls);
+        setReservations(ress);
+        setMovements(movs);
+        setCutover(cut);
         if (locs.length > 0) setRecLocId((prev) => prev || locs[0].location_id);
         if (sups.length > 0) setPoSupId((prev) => prev || sups[0].supplier_id);
         if (d.products.length > 0) setPoProdId((prev) => prev || d.products[0].product_id);
@@ -135,6 +197,36 @@ function InventoryWorkspaceInner() {
       cancelled = true;
     };
   }, [hospitalId]);
+
+  useEffect(() => {
+    if (!hospitalId) return;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    const stopWs = connectQueueWebSocket(() => {}, {
+      hospitalId,
+      getWsTicket: () => fetchStaffWsTicket(hospitalId),
+      onAnyEvent: (ev) => {
+        const evt = typeof ev.event === "string" ? ev.event : "";
+        if (evt.startsWith("inventory.") || evt.startsWith("pharmacy.")) {
+          void refreshAll();
+        }
+      },
+      onReconnect: () => {
+        void refreshAll();
+      },
+      onStatusChange: (status) => {
+        if (status === "polling" && !fallbackTimer) {
+          fallbackTimer = setInterval(() => void refreshAll(), 25000);
+        } else if (status === "connected" && fallbackTimer) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+      },
+    });
+    return () => {
+      stopWs();
+      if (fallbackTimer) clearInterval(fallbackTimer);
+    };
+  }, [hospitalId, refreshAll]);
 
   if (!workspace?.hospitalId) return null;
 
@@ -360,9 +452,10 @@ function InventoryWorkspaceInner() {
           {dashboard && (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || (!dashboard.inventory_enabled && cutover !== null && !cutover.ready_for_activation)}
+              title={!dashboard.inventory_enabled && cutover && !cutover.ready_for_activation ? cutover.blockers.join(" ") : undefined}
               onClick={() => void handleToggleModule()}
-              className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
                 dashboard.inventory_enabled
                   ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                   : "border-amber-300 bg-amber-50 text-amber-900"
@@ -397,6 +490,8 @@ function InventoryWorkspaceInner() {
             ["products", "Products & Batches"],
             ["locations", "Storage Locations"],
             ["procurement", "Suppliers & Procurement"],
+            ["operations", "Counts, Adjustments & Ledger"],
+            ["reservations", "Reservations & Cutover"],
             ["reconciliation", "Reconciliation & Voice"],
           ] as Array<[TabKey, string]>
         ).map(([k, label]) => (
@@ -664,6 +759,25 @@ function InventoryWorkspaceInner() {
         </div>
       )}
 
+      {(tab === "operations" || tab === "reservations") && (
+        <InventoryOperationsPanel
+          hospitalId={hospitalId}
+          mode={tab}
+          dashboard={dashboard}
+          locations={locations}
+          counts={counts}
+          adjustments={adjustments}
+          transfers={transfers}
+          recalls={recalls}
+          reservations={reservations}
+          movements={movements}
+          cutover={cutover}
+          onRefresh={refreshAll}
+          onError={setErrorMsg}
+          onNotice={setNotice}
+        />
+      )}
+
       {tab === "reconciliation" && (
         <div className="grid lg:grid-cols-2 gap-6">
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
@@ -691,6 +805,38 @@ function InventoryWorkspaceInner() {
                   <option value="gu-IN">Gujarati</option>
                 </select>
                 <input required placeholder="Ask: Which batches expire this month? / Which medicines are low in stock?" value={voiceText} onChange={(e) => setVoiceText(e.target.value)} className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const SpeechRec = (
+                      window as unknown as {
+                        SpeechRecognition?: new () => { lang: string; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; start: () => void };
+                        webkitSpeechRecognition?: new () => { lang: string; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; start: () => void };
+                      }
+                    ).SpeechRecognition ?? (
+                      window as unknown as {
+                        webkitSpeechRecognition?: new () => { lang: string; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; start: () => void };
+                      }
+                    ).webkitSpeechRecognition;
+                    if (!SpeechRec) {
+                      setErrorMsg("Browser speech recognition is unavailable; type your inventory query.");
+                      return;
+                    }
+                    const rec = new SpeechRec();
+                    rec.lang = voiceLang;
+                    setListening(true);
+                    rec.onresult = (ev) => {
+                      const transcript = ev.results?.[0]?.[0]?.transcript ?? "";
+                      if (transcript) setVoiceText(transcript);
+                    };
+                    rec.onend = () => setListening(false);
+                    rec.start();
+                  }}
+                  className={`rounded-xl border px-3 py-2 text-xs font-semibold ${listening ? "border-rose-300 bg-rose-50 text-rose-800" : "border-slate-200 bg-white text-slate-700"}`}
+                  title="Speak inventory query"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
                 <button type="submit" className="rounded-xl bg-[#0E5888] px-4 py-2 text-xs font-semibold text-white">Ask</button>
               </div>
               {voiceReply && <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-slate-800">{voiceReply}</div>}

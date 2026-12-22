@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
+import json
 import secrets
 import statistics
 from uuid import UUID, uuid4
@@ -24,6 +26,7 @@ from app.models import (
     InventoryMovement,
     InventoryProduct,
     InventoryRecall,
+    InventoryReservation,
     InventoryReservationItem,
     InventoryStockCount,
     InventoryStockCountItem,
@@ -267,10 +270,47 @@ def receive_purchase_order_goods(
     if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(status_code=422, detail={"code": "IDEMPOTENCY_KEY_REQUIRED", "message": "Idempotency-Key is required for goods receipt."})
 
+    def _norm_dec(val: object) -> str:
+        try:
+            return str(Decimal(str(val)).normalize())
+        except Exception:
+            return str(val)
+
+    canonical_gr = json.dumps(
+        {
+            "po_id": str(po_id),
+            "items": sorted(
+                [
+                    {
+                        "po_item_id": str(i["po_item_id"]),
+                        "location_id": str(i["location_id"]),
+                        "batch_number": str(i.get("batch_number") or "").strip(),
+                        "batch_barcode": str(i.get("batch_barcode") or "").strip(),
+                        "manufacturing_date": str(i.get("manufacturing_date") or ""),
+                        "expiry_date": str(i.get("expiry_date") or ""),
+                        "delivered_quantity": _norm_dec(i["delivered_quantity"]),
+                        "accepted_quantity": _norm_dec(i["accepted_quantity"]),
+                        "rejected_quantity": _norm_dec(i.get("rejected_quantity", "0")),
+                        "quarantined_quantity": _norm_dec(i.get("quarantined_quantity", "0")),
+                    }
+                    for i in items
+                ],
+                key=lambda x: (x["po_item_id"], x["batch_number"], x["location_id"]),
+            ),
+        },
+        sort_keys=True,
+    )
+    req_hash = hashlib.sha256(canonical_gr.encode("utf-8")).hexdigest()
+
     existing_gr = db.scalar(
         select(GoodsReceipt).where(GoodsReceipt.hospital_id == hospital_id, GoodsReceipt.idempotency_key == idempotency_key.strip())
     )
     if existing_gr is not None:
+        if existing_gr.request_hash and existing_gr.request_hash != req_hash:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "IDEMPOTENCY_KEY_CONFLICT", "message": "Idempotency-Key was reused with different goods receipt quantities or batches."},
+            )
         return _serialize_goods_receipt(db, existing_gr)
 
     po = db.scalar(select(PurchaseOrder).where(PurchaseOrder.hospital_id == hospital_id, PurchaseOrder.po_id == po_id).with_for_update())
@@ -290,6 +330,7 @@ def receive_purchase_order_goods(
         supplier_id=po.supplier_id,
         receipt_reference=_gen_inv_ref(db, GoodsReceipt, "receipt_reference", hospital_id, "SV-GR"),
         idempotency_key=idempotency_key.strip(),
+        request_hash=req_hash,
         received_by_user_id=actor_user_id,
         notes=notes,
     )
@@ -362,6 +403,23 @@ def receive_purchase_order_goods(
             )
             db.add(batch)
             db.flush()
+        else:
+            if exp_date is not None and batch.expiry_date is not None and batch.expiry_date != exp_date:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "CONTRADICTORY_BATCH_METADATA",
+                        "message": f"Existing batch '{batch_num}' has expiry {batch.expiry_date.isoformat()}, conflicting with {exp_date.isoformat()}.",
+                    },
+                )
+            if mfg_date is not None and batch.manufacturing_date is not None and batch.manufacturing_date != mfg_date:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "CONTRADICTORY_BATCH_METADATA",
+                        "message": f"Existing batch '{batch_num}' has manufacturing date {batch.manufacturing_date.isoformat()}, conflicting with {mfg_date.isoformat()}.",
+                    },
+                )
 
         base_accepted = accepted * Decimal(poi.pack_conversion_factor)
         base_quarantined = quarantined * Decimal(poi.pack_conversion_factor)
@@ -1007,3 +1065,295 @@ def compute_consumption_forecast(
         "estimated_days_remaining": days_remaining,
         "confidence": confidence,
     }
+
+
+def reject_stock_adjustment(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    adjustment_id: UUID,
+    actor_user_id: UUID,
+    reason: str,
+) -> dict[str, object]:
+    adj = db.scalar(
+        select(InventoryAdjustment)
+        .where(InventoryAdjustment.hospital_id == hospital_id, InventoryAdjustment.adjustment_id == adjustment_id)
+        .with_for_update()
+    )
+    if adj is None:
+        raise HTTPException(status_code=404, detail={"code": "ADJUSTMENT_NOT_FOUND", "message": "Adjustment not found."})
+    if adj.status != "pending_approval":
+        raise HTTPException(status_code=409, detail={"code": "ADJUSTMENT_NOT_PENDING", "message": f"Adjustment is already {adj.status}."})
+    if adj.requested_by_user_id == actor_user_id:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "SEPARATION_OF_DUTIES", "message": "Requester cannot reject or approve their own stock adjustment."},
+        )
+
+    adj.status = "rejected"
+    adj.approved_by_user_id = actor_user_id
+    adj.approved_at = datetime.now(timezone.utc)
+    adj.reason = f"{adj.reason} | Rejected: {reason.strip()}"[:400]
+
+    record_audit_event(
+        db,
+        "inventory.adjustment.rejected",
+        "success",
+        hospital_id=hospital_id,
+        actor_user_id=actor_user_id,
+        target_type="inventory_adjustment",
+        target_id=adj.adjustment_id,
+        details={"reason": reason.strip()},
+        commit=False,
+    )
+    db.commit()
+    _emit_inventory_ws_event(
+        hospital_id,
+        "inventory.adjustment_rejected",
+        {"adjustment_id": str(adj.adjustment_id)},
+    )
+    return {
+        "adjustment_id": str(adj.adjustment_id),
+        "status": adj.status,
+        "reason": adj.reason,
+    }
+
+
+def record_quarantine_disposition(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    batch_id: UUID,
+    location_id: UUID,
+    actor_user_id: UUID,
+    disposition_type: str,
+    quantity: str,
+    reason: str,
+) -> dict[str, object]:
+    if disposition_type not in ("supplier_return", "disposal"):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_DISPOSITION_TYPE", "message": "disposition_type must be 'supplier_return' or 'disposal'."},
+        )
+    qty = parse_positive_decimal(quantity)
+    bal = db.scalar(
+        select(InventoryBalance)
+        .where(
+            InventoryBalance.hospital_id == hospital_id,
+            InventoryBalance.batch_id == batch_id,
+            InventoryBalance.location_id == location_id,
+        )
+        .with_for_update()
+    )
+    if bal is None:
+        raise HTTPException(status_code=404, detail={"code": "BALANCE_NOT_FOUND", "message": "Inventory balance not found for batch and location."})
+    batch = db.scalar(select(InventoryBatch).where(InventoryBatch.batch_id == batch_id))
+    prod = db.scalar(select(InventoryProduct).where(InventoryProduct.product_id == bal.product_id))
+    if Decimal(bal.quarantined_quantity) >= qty:
+        bal.quarantined_quantity = Decimal(bal.quarantined_quantity) - qty
+        bal.record_version += 1
+    elif batch is not None and batch.status in ("recalled", "quarantined", "damaged", "expired") and (
+        Decimal(bal.physical_quantity) - Decimal(bal.reserved_quantity) >= qty
+    ):
+        bal.physical_quantity = Decimal(bal.physical_quantity) - qty
+        bal.record_version += 1
+        mov_type = "supplier_return" if disposition_type == "supplier_return" else "disposal"
+        db.add(
+            InventoryMovement(
+                hospital_id=hospital_id,
+                product_id=bal.product_id,
+                batch_id=bal.batch_id,
+                location_id=bal.location_id,
+                movement_type=mov_type,
+                signed_quantity=-qty,
+                base_unit=prod.base_unit if prod else "units",
+                reference_type="quarantine_disposition",
+                reference_id=bal.batch_id,
+                reason=reason.strip()[:400],
+                actor_user_id=actor_user_id,
+            )
+        )
+    else:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "INSUFFICIENT_QUARANTINE_STOCK",
+                "message": f"Quarantined/recalled stock ({bal.quarantined_quantity} quarantined, {bal.physical_quantity} physical) is insufficient for disposition ({qty}).",
+            },
+        )
+    record_audit_event(
+        db,
+        f"inventory.quarantine.{disposition_type}",
+        "success",
+        hospital_id=hospital_id,
+        actor_user_id=actor_user_id,
+        target_type="inventory_batch",
+        target_id=batch_id,
+        details={"location_id": str(location_id), "quantity": str(qty), "reason": reason.strip()},
+        commit=False,
+    )
+    db.commit()
+    _emit_inventory_ws_event(
+        hospital_id,
+        "inventory.stock_updated",
+        {"product_id": str(bal.product_id), "batch_id": str(batch_id), "disposition_type": disposition_type},
+    )
+    return {
+        "batch_id": str(batch_id),
+        "location_id": str(location_id),
+        "disposition_type": disposition_type,
+        "quantity": str(qty),
+        "remaining_quarantined_quantity": str(bal.quarantined_quantity),
+        "remaining_physical_quantity": str(bal.physical_quantity),
+    }
+
+
+def list_reservations(db: Session, hospital_id: UUID, *, status_filter: str | None = None) -> list[dict[str, object]]:
+    from app.services.inventory import expire_stale_reservations
+
+    expire_stale_reservations(db, hospital_id=hospital_id, commit=True)
+    stmt = select(InventoryReservation).where(InventoryReservation.hospital_id == hospital_id)
+    if status_filter:
+        stmt = stmt.where(InventoryReservation.status == status_filter)
+    rows = db.scalars(stmt.order_by(InventoryReservation.created_at.desc()).limit(100)).all()
+    out: list[dict[str, object]] = []
+    for r in rows:
+        items = db.scalars(
+            select(InventoryReservationItem).where(InventoryReservationItem.reservation_id == r.reservation_id)
+        ).all()
+        out.append(
+            {
+                "reservation_id": str(r.reservation_id),
+                "pharmacy_order_id": str(r.pharmacy_order_id),
+                "pharmacy_order_item_id": str(r.pharmacy_order_item_id),
+                "status": r.status,
+                "expires_at": r.expires_at.isoformat(),
+                "created_at": r.created_at.isoformat(),
+                "items": [
+                    {
+                        "reservation_item_id": str(it.reservation_item_id),
+                        "product_id": str(it.product_id),
+                        "batch_id": str(it.batch_id),
+                        "location_id": str(it.location_id),
+                        "reserved_quantity": str(it.reserved_quantity),
+                        "consumed_quantity": str(it.consumed_quantity),
+                        "unit": it.unit,
+                        "status": it.status,
+                    }
+                    for it in items
+                ],
+            }
+        )
+    return out
+
+
+def list_stock_counts(db: Session, hospital_id: UUID) -> list[dict[str, object]]:
+    rows = db.scalars(
+        select(InventoryStockCount)
+        .where(InventoryStockCount.hospital_id == hospital_id)
+        .order_by(InventoryStockCount.created_at.desc())
+        .limit(50)
+    ).all()
+    out: list[dict[str, object]] = []
+    for c in rows:
+        items = db.scalars(
+            select(InventoryStockCountItem).where(InventoryStockCountItem.count_id == c.count_id)
+        ).all()
+        out.append(
+            {
+                "count_id": str(c.count_id),
+                "count_reference": c.count_reference,
+                "scope_type": c.scope_type,
+                "location_id": str(c.location_id) if c.location_id else None,
+                "status": c.status,
+                "created_at": c.created_at.isoformat(),
+                "closed_at": c.closed_at.isoformat() if c.closed_at else None,
+                "items": [
+                    {
+                        "count_item_id": str(it.count_item_id),
+                        "product_id": str(it.product_id),
+                        "batch_id": str(it.batch_id),
+                        "location_id": str(it.location_id),
+                        "expected_quantity": str(it.expected_quantity),
+                        "counted_quantity": str(it.counted_quantity) if it.counted_quantity is not None else None,
+                        "discrepancy_quantity": str(it.discrepancy_quantity) if it.discrepancy_quantity is not None else None,
+                    }
+                    for it in items
+                ],
+            }
+        )
+    return out
+
+
+def list_adjustments(db: Session, hospital_id: UUID) -> list[dict[str, object]]:
+    rows = db.scalars(
+        select(InventoryAdjustment)
+        .where(InventoryAdjustment.hospital_id == hospital_id)
+        .order_by(InventoryAdjustment.created_at.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "adjustment_id": str(a.adjustment_id),
+            "product_id": str(a.product_id),
+            "batch_id": str(a.batch_id),
+            "location_id": str(a.location_id),
+            "category": a.category,
+            "signed_quantity": str(a.signed_quantity),
+            "unit": a.unit,
+            "reason": a.reason,
+            "status": a.status,
+            "requested_by_user_id": str(a.requested_by_user_id),
+            "approved_by_user_id": str(a.approved_by_user_id) if a.approved_by_user_id else None,
+            "created_at": a.created_at.isoformat(),
+            "approved_at": a.approved_at.isoformat() if a.approved_at else None,
+        }
+        for a in rows
+    ]
+
+
+def list_transfers(db: Session, hospital_id: UUID) -> list[dict[str, object]]:
+    rows = db.scalars(
+        select(InventoryTransfer)
+        .where(InventoryTransfer.hospital_id == hospital_id)
+        .order_by(InventoryTransfer.created_at.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "transfer_id": str(t.transfer_id),
+            "transfer_reference": t.transfer_reference,
+            "source_location_id": str(t.source_location_id),
+            "destination_location_id": str(t.destination_location_id),
+            "product_id": str(t.product_id),
+            "batch_id": str(t.batch_id),
+            "quantity": str(t.quantity),
+            "unit": t.unit,
+            "status": t.status,
+            "notes": t.notes,
+            "created_at": t.created_at.isoformat(),
+            "received_at": t.received_at.isoformat() if t.received_at else None,
+        }
+        for t in rows
+    ]
+
+
+def list_recalls(db: Session, hospital_id: UUID) -> list[dict[str, object]]:
+    rows = db.scalars(
+        select(InventoryRecall)
+        .where(InventoryRecall.hospital_id == hospital_id)
+        .order_by(InventoryRecall.issued_at.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "recall_id": str(r.recall_id),
+            "batch_id": str(r.batch_id),
+            "reason": r.reason,
+            "status": r.status,
+            "issued_at": r.issued_at.isoformat(),
+            "resolved_at": r.resolved_at.isoformat() if r.resolved_at else None,
+            "resolution_note": r.resolution_note,
+        }
+        for r in rows
+    ]

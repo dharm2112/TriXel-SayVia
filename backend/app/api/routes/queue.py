@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import StaffContext, require_permission
+from app.auth.dependencies import StaffContext, get_staff_context, require_permission
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.services.audit import record_audit_event
@@ -28,7 +28,7 @@ from contextlib import contextmanager
 import json
 from urllib.parse import urlsplit
 
-from app.services.ws_queue import consume_db_ws_ticket, queue_ws_manager
+from app.services.ws_queue import consume_db_ws_ticket, issue_db_ws_ticket, queue_ws_manager
 
 
 @contextmanager
@@ -60,6 +60,31 @@ def _is_allowed_ws_origin(origin: str | None, settings: Settings) -> bool:
 router = APIRouter(tags=["queue"])
 
 
+@router.post("/staff/ws-ticket")
+def create_staff_ws_ticket(
+    doctor_id: UUID | None = None,
+    staff: StaffContext = Depends(get_staff_context),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    ticket = issue_db_ws_ticket(
+        db,
+        hospital_id=staff.hospital.hospital_id,
+        appointment_id=None,
+        doctor_id=doctor_id,
+        audience=staff.membership.role,
+        staff_user_id=staff.user.user_id,
+        staff_session_id=staff.session.session_id,
+        role=staff.membership.role,
+        ttl_seconds=60,
+    )
+    return {
+        "ws_ticket": ticket,
+        "hospital_id": str(staff.hospital.hospital_id),
+        "audience": staff.membership.role,
+        "expires_in_seconds": 60,
+    }
+
+
 @router.websocket("/ws/queue")
 async def queue_websocket(
     websocket: WebSocket,
@@ -81,6 +106,9 @@ async def queue_websocket(
     target_hospital_id = hospital_id or settings.hospital_id
     target_doctor_id = doctor_id
     appt_id: UUID | None = None
+    audience = "public"
+    staff_user_id: UUID | None = None
+    role: str | None = None
 
     if ws_ticket:
         with _short_lived_ws_db(websocket) as db:
@@ -88,14 +116,21 @@ async def queue_websocket(
         if rec is None:
             await websocket.close(code=4401)
             return
+        target_hospital_id = rec.hospital_id
         appt_id = rec.appointment_id
-        target_doctor_id = target_doctor_id or rec.doctor_id
+        target_doctor_id = rec.doctor_id if rec.doctor_id is not None else target_doctor_id
+        audience = rec.audience
+        staff_user_id = rec.staff_user_id
+        role = rec.role
 
     await queue_ws_manager.connect(
         target_hospital_id,
         websocket,
         doctor_id=target_doctor_id,
         appointment_id=appt_id,
+        audience=audience,
+        staff_user_id=staff_user_id,
+        role=role,
     )
     try:
         with _short_lived_ws_db(websocket) as db:
@@ -137,7 +172,12 @@ async def queue_websocket(
 
                     with queue_ws_manager._lock:
                         queue_ws_manager._connections[target_hospital_id].add(
-                            _Subscriber(websocket=websocket, doctor_id=target_doctor_id, appointment_id=t_sess.appointment_id)
+                            _Subscriber(
+                                websocket=websocket,
+                                doctor_id=target_doctor_id,
+                                appointment_id=t_sess.appointment_id,
+                                audience="patient",
+                            )
                         )
                     await websocket.send_json({"event": "auth.ok", "timestamp": datetime.now(timezone.utc).isoformat()})
     except WebSocketDisconnect:

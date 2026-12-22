@@ -391,6 +391,7 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
               <nav className="workflow-nav" aria-label="Staff workflows">
                 <Link href="/staff/patients">Patients</Link>
                 <Link href="/staff/appointments">Appointments</Link>
+                {hasPermission("billing:read") ? <Link href="/staff/billing">Billing</Link> : null}
                 <Link href="/staff">Staff portal</Link>
               </nav>
               <div key={hospitalId}>{children}</div>

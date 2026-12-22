@@ -38,6 +38,7 @@ import {
   type PrivateTrackingView,
   type TrackingRescheduleSlot,
 } from "@/lib/tracking-api";
+import { fetchPatientTrackingBilling, type BillingInvoiceRecord } from "@/lib/billing-api";
 import type { VoiceLanguage } from "@/lib/voice";
 
 const TRACKING_SESSION_KEY = "sayvia.trackingSessionToken";
@@ -243,6 +244,7 @@ function TrackPageInner() {
   const [selectedSlotId, setSelectedSlotId] = useState("");
 
   const copy = TRACK_COPY[language];
+  const [patientBilling, setPatientBilling] = useState<Awaited<ReturnType<typeof fetchPatientTrackingBilling>> | null>(null);
 
   const loadTracking = useCallback(async (token: string) => {
     try {
@@ -1016,6 +1018,87 @@ function TrackPageInner() {
                 </div>
               )}
             </section>
+
+            {sessionToken && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900">Hospital Billing &amp; Invoices</h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void fetchPatientTrackingBilling(sessionToken).then(setPatientBilling).catch(() => {});
+                    }}
+                    className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Load My Bill
+                  </button>
+                </div>
+                {patientBilling && (
+                  <div className="space-y-2 text-xs">
+                    {patientBilling.invoices.length === 0 ? (
+                      <p className="text-slate-500">
+                        {patientBilling.charges.length > 0
+                          ? `${patientBilling.charges.length} charge(s) recorded; invoice pending.`
+                          : "No hospital charges recorded yet."}
+                      </p>
+                    ) : (
+                      patientBilling.invoices.map((inv) => (
+                        <div key={inv.invoice_id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <strong className="font-mono">{inv.invoice_number}</strong> · <span className="uppercase">{inv.status}</span>
+                            <div className="text-slate-600">
+                              Net: {inv.currency} {inv.net_amount} · Paid: {inv.currency} {inv.paid_amount} · Remaining: {inv.currency} {inv.outstanding_amount}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <a
+                              href={`/api/v1/billing/patient/invoices/${inv.invoice_id}/pdf?tracking_session=${encodeURIComponent(sessionToken)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-lg bg-[#0e5888] px-3 py-1.5 font-semibold text-white"
+                            >
+                              Invoice PDF
+                            </a>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                    {patientBilling.payments.length > 0 && (
+                      <div className="space-y-1.5 pt-2">
+                        <div className="font-semibold text-slate-700">Payments &amp; Receipts</div>
+                        {patientBilling.payments.map((p) => (
+                          <div key={p.payment_id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-white px-3 py-2">
+                            <span>
+                              <strong className="font-mono">{p.payment_reference}</strong> · {p.payment_method.toUpperCase()} · INR {p.amount} · <span className="uppercase">{p.status}</span>
+                            </span>
+                            {p.status === "confirmed" && (
+                              <a
+                                href={`/api/v1/billing/patient/payments/${p.payment_id}/receipt-pdf?tracking_session=${encodeURIComponent(sessionToken)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded bg-emerald-700 px-2.5 py-1 font-semibold text-white"
+                              >
+                                Receipt PDF
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {patientBilling.refunds && patientBilling.refunds.length > 0 && (
+                      <div className="space-y-1 pt-2">
+                        <div className="font-semibold text-slate-700">Refunds</div>
+                        {patientBilling.refunds.map((r) => (
+                          <div key={r.refund_id} className="rounded-lg border border-amber-100 bg-amber-50 px-3 py-1.5">
+                            <strong className="font-mono">{r.refund_reference}</strong> · INR {r.amount} · <span className="uppercase">{r.status}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
       </div>

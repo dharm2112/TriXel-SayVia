@@ -440,7 +440,7 @@ def _serialize_order_item(item: PharmacyOrderItem) -> dict[str, object]:
 
 def _enrich_order_item_with_inventory(db: Session, *, hospital_id: UUID, item: PharmacyOrderItem) -> dict[str, object]:
     base = _serialize_order_item(item)
-    from app.models import InventoryReservationItem
+    from app.models import InventoryBatch, InventoryReservationItem
     from app.services.inventory import (
         get_or_create_inventory_config,
         get_product_stock_summary,
@@ -462,6 +462,15 @@ def _enrich_order_item_with_inventory(db: Session, *, hospital_id: UUID, item: P
             InventoryReservationItem.status == "active",
         )
     ).all()
+    res_batch_ids = [r.batch_id for r in active_res]
+    b_map = (
+        {
+            b.batch_id: b
+            for b in db.scalars(select(InventoryBatch).where(InventoryBatch.batch_id.in_(res_batch_ids))).all()
+        }
+        if res_batch_ids
+        else {}
+    )
     order_reserved = sum((Decimal(r.reserved_quantity) - Decimal(r.consumed_quantity) for r in active_res), Decimal("0"))
     base["inventory"] = {
         "inventory_enabled": cfg.inventory_enabled,
@@ -477,6 +486,19 @@ def _enrich_order_item_with_inventory(db: Session, *, hospital_id: UUID, item: P
         "suggested_expiry_date": first_eligible["expiry_date"] if first_eligible else None,
         "suggested_location": first_eligible["location_name"] if first_eligible else None,
         "suggested_rack": first_eligible["rack_code"] if first_eligible else None,
+        "reserved_batches": [
+            {
+                "reservation_item_id": str(r.reservation_item_id),
+                "batch_id": str(r.batch_id),
+                "batch_number": b_map[r.batch_id].batch_number if r.batch_id in b_map else None,
+                "expiry_date": b_map[r.batch_id].expiry_date.isoformat() if r.batch_id in b_map and b_map[r.batch_id].expiry_date else None,
+                "reserved_quantity": str(r.reserved_quantity),
+                "consumed_quantity": str(r.consumed_quantity),
+                "remaining_quantity": str(Decimal(r.reserved_quantity) - Decimal(r.consumed_quantity)),
+                "unit": r.unit,
+            }
+            for r in active_res
+        ],
     }
     return base
 
@@ -928,6 +950,7 @@ def dispense_medications_atomic(
     verification_method: str,
     items: list[dict[str, object]],
     idempotency_key: str | None = None,
+    can_override_barcode: bool = False,
 ) -> dict[str, object]:
     if not settings.pharmacy_dispensing_enabled:
         raise HTTPException(status_code=503, detail={"code": "DISPENSING_DISABLED", "message": "Pharmacy dispensing is currently disabled."})
@@ -1048,6 +1071,7 @@ def dispense_medications_atomic(
     )
     db.add(dispense)
     db.flush()
+    disp_items_created: list[PharmacyDispenseItem] = []
 
     for req in items:
         item_id = UUID(str(req["pharmacy_order_item_id"]))
@@ -1112,6 +1136,7 @@ def dispense_medications_atomic(
         )
         db.add(disp_item)
         db.flush()
+        disp_items_created.append(disp_item)
 
         # Phase 6.4: Atomic stock deduction when hospital inventory module is enabled
         from app.models import (
@@ -1125,15 +1150,18 @@ def dispense_medications_atomic(
         from app.services.inventory import (
             _hospital_today,
             evaluate_product_and_expiry_alerts,
+            expire_stale_reservations,
             get_or_create_inventory_config,
             is_batch_eligible_for_dispense,
             lookup_product_or_batch_by_barcode,
+            parse_gs1_or_plain_barcode,
             resolve_product_for_order_item,
             select_fefo_allocations,
         )
 
         inv_cfg = get_or_create_inventory_config(db, hospital_id)
         if inv_cfg.inventory_enabled:
+            expire_stale_reservations(db, hospital_id=hospital_id, now=now, commit=False)
             prod = resolve_product_for_order_item(db, hospital_id=hospital_id, order_item=oi)
             if prod is None:
                 if inv_cfg.enforce_strict_mapping:
@@ -1145,7 +1173,112 @@ def dispense_medications_atomic(
                         },
                     )
             else:
+                hosp_today = _hospital_today(db, hospital_id, now)
+                order_res_headers = db.scalars(
+                    select(InventoryReservation)
+                    .where(
+                        InventoryReservation.hospital_id == hospital_id,
+                        InventoryReservation.pharmacy_order_item_id == oi.pharmacy_order_item_id,
+                        InventoryReservation.status.in_(["active", "picked", "partially_consumed"]),
+                    )
+                    .with_for_update()
+                ).all()
+                for rh in order_res_headers:
+                    rh_exp = rh.expires_at.replace(tzinfo=timezone.utc) if rh.expires_at.tzinfo is None else rh.expires_at
+                    if rh_exp <= now:
+                        raise HTTPException(
+                            status_code=409,
+                            detail={
+                                "code": "RESERVATION_EXPIRED",
+                                "message": f"Inventory reservation for '{oi.medication_name}' has expired. Renew or re-reserve stock before handover.",
+                            },
+                        )
+
+                res_items = db.scalars(
+                    select(InventoryReservationItem)
+                    .join(InventoryBatch, InventoryBatch.batch_id == InventoryReservationItem.batch_id)
+                    .where(
+                        InventoryReservationItem.hospital_id == hospital_id,
+                        InventoryReservationItem.pharmacy_order_item_id == oi.pharmacy_order_item_id,
+                        InventoryReservationItem.status == "active",
+                    )
+                    .order_by(InventoryBatch.expiry_date.asc().nullslast(), InventoryReservationItem.reservation_item_id.asc())
+                    .with_for_update(of=InventoryReservationItem)
+                ).all()
+                for ri_chk in res_items:
+                    b_chk = db.scalar(select(InventoryBatch).where(InventoryBatch.batch_id == ri_chk.batch_id))
+                    if b_chk is not None:
+                        elig_chk, reason_chk = is_batch_eligible_for_dispense(
+                            b_chk, hospital_today=hosp_today, min_shelf_life_days=inv_cfg.min_shelf_life_days
+                        )
+                        if not elig_chk:
+                            err_code = "BATCH_RECALLED" if reason_chk == "recalled" else "BATCH_INELIGIBLE"
+                            raise HTTPException(
+                                status_code=409,
+                                detail={"code": err_code, "message": reason_chk or "Reserved batch is not eligible for dispensing."},
+                            )
+
                 scanned_bc = str(req.get("scanned_barcode") or "").strip()
+                scanned_batch_arg = str(req.get("scanned_batch_number") or "").strip()
+                raw_batch_scans = req.get("batch_scans") or []
+                override_reason = str(req.get("barcode_override_reason") or "").strip()
+                override_used = False
+
+                verified_batches: dict[str, str] = {}
+                if isinstance(raw_batch_scans, list):
+                    for bs in raw_batch_scans:
+                        if not isinstance(bs, dict):
+                            continue
+                        b_num = str(bs.get("batch_number") or "").strip()
+                        b_code = str(bs.get("scanned_barcode") or "").strip()
+                        if not b_code:
+                            continue
+                        try:
+                            bs_res = lookup_product_or_batch_by_barcode(db, hospital_id=hospital_id, raw_barcode=b_code)
+                        except HTTPException as exc:
+                            if exc.status_code == 404:
+                                raise HTTPException(
+                                    status_code=422,
+                                    detail={
+                                        "code": "BARCODE_MISMATCH",
+                                        "message": f"Scanned barcode '{b_code}' does not match '{prod.product_name}'.",
+                                    },
+                                ) from exc
+                            raise
+                        if str(bs_res["product"]["product_id"]) != str(prod.product_id):
+                            raise HTTPException(
+                                status_code=422,
+                                detail={
+                                    "code": "BARCODE_MISMATCH",
+                                    "message": f"Scanned barcode '{b_code}' does not match '{prod.product_name}'. Automatic substitution is prohibited.",
+                                },
+                            )
+                        parsed_bs = parse_gs1_or_plain_barcode(b_code)
+                        resolved_lot = parsed_bs["batch_number"] or bs_res.get("matched_batch_number") or b_num
+                        if prod.requires_batch_tracking and not resolved_lot:
+                            raise HTTPException(
+                                status_code=422,
+                                detail={
+                                    "code": "BATCH_SCAN_REQUIRED",
+                                    "message": "A product-only barcode cannot establish batch identity when batch tracking is required.",
+                                },
+                            )
+                        if parsed_bs["batch_number"] and b_num and parsed_bs["batch_number"] != b_num:
+                            raise HTTPException(
+                                status_code=422,
+                                detail={
+                                    "code": "BATCH_SCAN_MISMATCH",
+                                    "message": f"Conflicting batch identifiers: GS1 lot '{parsed_bs['batch_number']}' vs '{b_num}'.",
+                                },
+                            )
+                        if resolved_lot:
+                            if str(resolved_lot) in verified_batches:
+                                raise HTTPException(
+                                    status_code=422,
+                                    detail={"code": "DUPLICATE_BATCH_SCAN", "message": f"Duplicate scan for batch '{resolved_lot}'."},
+                                )
+                            verified_batches[str(resolved_lot)] = b_code
+
                 if scanned_bc:
                     try:
                         scan_res = lookup_product_or_batch_by_barcode(db, hospital_id=hospital_id, raw_barcode=scanned_bc)
@@ -1167,19 +1300,92 @@ def dispense_medications_atomic(
                                 "message": f"Scanned barcode does not match '{prod.product_name}'. Automatic substitution is prohibited.",
                             },
                         )
+                    parsed_single = parse_gs1_or_plain_barcode(scanned_bc)
+                    if parsed_single["batch_number"] and scanned_batch_arg and parsed_single["batch_number"] != scanned_batch_arg:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={
+                                "code": "BATCH_SCAN_MISMATCH",
+                                "message": f"Conflicting batch identifiers: GS1 lot '{parsed_single['batch_number']}' vs '{scanned_batch_arg}'.",
+                            },
+                        )
+                    single_scanned_lot = parsed_single["batch_number"] or scan_res.get("matched_batch_number") or (scanned_batch_arg or None)
+                    if prod.requires_batch_tracking and not single_scanned_lot:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={
+                                "code": "BATCH_SCAN_REQUIRED",
+                                "message": "A product-only barcode cannot establish batch identity when batch tracking is required.",
+                            },
+                        )
+                    if single_scanned_lot:
+                        verified_batches[str(single_scanned_lot)] = scanned_bc
+                elif inv_cfg.require_barcode_on_dispense and not verified_batches:
+                    if override_reason:
+                        if not can_override_barcode:
+                            raise HTTPException(
+                                status_code=403,
+                                detail={"code": "BARCODE_OVERRIDE_DENIED", "message": "You do not have permission to override mandatory barcode verification."},
+                            )
+                        if len(override_reason) < 5:
+                            raise HTTPException(
+                                status_code=422,
+                                detail={"code": "OVERRIDE_REASON_REQUIRED", "message": "Provide a clear barcode override reason (min 5 chars)."},
+                            )
+                        override_used = True
+                        record_audit_event(
+                            db,
+                            "pharmacy.barcode_override",
+                            "success",
+                            hospital_id=hospital_id,
+                            actor_user_id=actor_user_id,
+                            target_type="pharmacy_order",
+                            target_id=order.pharmacy_order_id,
+                            details={"item_id": str(oi.pharmacy_order_item_id), "reason": override_reason},
+                            commit=False,
+                        )
+                    else:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={"code": "BARCODE_SCAN_REQUIRED", "message": f"Scan product and batch barcode for '{prod.product_name}' before handover."},
+                        )
 
-                hosp_today = _hospital_today(db, hospital_id, now)
-                res_items = db.scalars(
-                    select(InventoryReservationItem)
-                    .join(InventoryBatch, InventoryBatch.batch_id == InventoryReservationItem.batch_id)
-                    .where(
-                        InventoryReservationItem.hospital_id == hospital_id,
-                        InventoryReservationItem.pharmacy_order_item_id == oi.pharmacy_order_item_id,
-                        InventoryReservationItem.status == "active",
+                if not res_items:
+                    expired_res = db.scalar(
+                        select(InventoryReservation.reservation_id)
+                        .where(
+                            InventoryReservation.hospital_id == hospital_id,
+                            InventoryReservation.pharmacy_order_item_id == oi.pharmacy_order_item_id,
+                            InventoryReservation.status == "expired",
+                        )
+                        .limit(1)
                     )
-                    .order_by(InventoryBatch.expiry_date.asc().nullslast(), InventoryReservationItem.reservation_item_id.asc())
-                    .with_for_update(of=InventoryReservationItem)
-                ).all()
+                    if expired_res is not None:
+                        raise HTTPException(
+                            status_code=409,
+                            detail={
+                                "code": "RESERVATION_EXPIRED",
+                                "message": f"Inventory reservation for '{oi.medication_name}' has expired. Renew or re-reserve stock before handover.",
+                            },
+                        )
+
+                def _assert_batch_verified(b_num: str) -> None:
+                    if not inv_cfg.require_barcode_on_dispense or not prod.requires_batch_tracking or override_used:
+                        return
+                    if b_num in verified_batches:
+                        return
+                    if verified_batches:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={
+                                "code": "BATCH_SCAN_MISMATCH",
+                                "message": f"Allocated batch '{b_num}' was not verified (scanned: {', '.join(verified_batches.keys())}).",
+                            },
+                        )
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"code": "BATCH_SCAN_REQUIRED", "message": f"Batch barcode verification required for '{b_num}'."},
+                    )
 
                 remaining_to_deduct = qty
                 batch_refs_used: list[str] = []
@@ -1189,7 +1395,9 @@ def dispense_medications_atomic(
                         break
                     batch = db.scalar(select(InventoryBatch).where(InventoryBatch.batch_id == ri.batch_id).with_for_update())
                     assert batch is not None
-                    eligible, reason_code = is_batch_eligible_for_dispense(batch, hospital_today=hosp_today)
+                    eligible, reason_code = is_batch_eligible_for_dispense(
+                        batch, hospital_today=hosp_today, min_shelf_life_days=inv_cfg.min_shelf_life_days
+                    )
                     if not eligible:
                         raise HTTPException(
                             status_code=409,
@@ -1201,6 +1409,7 @@ def dispense_medications_atomic(
                     res_rem = Decimal(ri.reserved_quantity) - Decimal(ri.consumed_quantity)
                     if res_rem <= Decimal("0"):
                         continue
+                    _assert_batch_verified(batch.batch_number)
                     take = min(res_rem, remaining_to_deduct)
                     bal = db.scalar(
                         select(InventoryBalance)
@@ -1275,6 +1484,7 @@ def dispense_medications_atomic(
                         bal = a["balance"]
                         batch = a["batch"]
                         loc = a["location"]
+                        _assert_batch_verified(batch.batch_number)
                         take = Decimal(a["quantity"])
                         bal.physical_quantity = Decimal(bal.physical_quantity) - take
                         bal.record_version += 1
@@ -1308,6 +1518,15 @@ def dispense_medications_atomic(
                         )
                         batch_refs_used.append(batch.batch_number)
 
+                extra_scans = set(verified_batches.keys()) - set(batch_refs_used)
+                if raw_batch_scans and extra_scans:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "code": "UNRELATED_BATCH_SCAN",
+                            "message": f"Scanned batch(es) {', '.join(sorted(extra_scans))} were not part of this handover allocation.",
+                        },
+                    )
                 if batch_refs_used and not disp_item.batch_reference:
                     disp_item.batch_reference = ", ".join(dict.fromkeys(batch_refs_used))
                 evaluate_product_and_expiry_alerts(db, hospital_id=hospital_id, product_id=prod.product_id)
@@ -1351,7 +1570,23 @@ def dispense_medications_atomic(
         details={"receipt": dispense.receipt_reference, "status": target_status},
         commit=False,
     )
+    from app.services.billing_pricing import emit_billing_ws_event, record_pharmacy_dispense_charges
+
+    created_charges = record_pharmacy_dispense_charges(
+        db,
+        hospital_id=hospital_id,
+        dispense=dispense,
+        dispense_items=disp_items_created,
+        actor_user_id=actor_user_id,
+    )
     db.commit()
+    for ch in created_charges:
+        emit_billing_ws_event(
+            hospital_id,
+            "billing.charge_created",
+            {"charge_id": str(ch.charge_id), "patient_id": str(ch.patient_id), "net_amount": str(ch.net_amount)},
+            appointment_id=order.appointment_id,
+        )
     _emit_pharmacy_ws_event(
         hospital_id=hospital_id,
         event_type="pharmacy.dispensed" if all_done else "pharmacy.partially_dispensed",

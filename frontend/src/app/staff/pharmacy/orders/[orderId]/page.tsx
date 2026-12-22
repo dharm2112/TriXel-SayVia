@@ -13,7 +13,12 @@ import {
   verifyPharmacyPatient,
   type PharmacyOrderDetail,
 } from "@/lib/pharmacy-api";
-import { reserveOrderInventory } from "@/lib/inventory-api";
+import {
+  releaseOrderReservation,
+  renewOrderReservation,
+  reserveOrderInventory,
+} from "@/lib/inventory-api";
+import { connectQueueWebSocket, fetchStaffWsTicket } from "@/lib/queue-api";
 
 function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
   const workspace = useContext(StaffWorkspaceContext);
@@ -23,6 +28,10 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
   const [prepVerified, setPrepVerified] = useState<Record<string, boolean>>({});
   const [supplyQtys, setSupplyQtys] = useState<Record<string, string>>({});
   const [scannedBarcodes, setScannedBarcodes] = useState<Record<string, string>>({});
+  const [scannedBatchNumbers, setScannedBatchNumbers] = useState<Record<string, string>>({});
+  const [batchScansByItem, setBatchScansByItem] = useState<Record<string, Record<string, string>>>({});
+  const [overrideReasons, setOverrideReasons] = useState<Record<string, string>>({});
+  const [releaseReason, setReleaseReason] = useState("");
   const handoverKeyRef = useRef<string>("");
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showClarModal, setShowClarModal] = useState(false);
@@ -44,13 +53,17 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
       const initVer: Record<string, boolean> = {};
       const initSup: Record<string, string> = {};
       for (const it of res.items) {
-        initPrep[it.pharmacy_order_item_id] = it.preparing_quantity !== "0.0000" ? it.preparing_quantity : (it.remaining_quantity ?? "0");
+        initPrep[it.pharmacy_order_item_id] = Number(it.preparing_quantity) > 0 ? it.preparing_quantity : (it.remaining_quantity ?? "0");
         initVer[it.pharmacy_order_item_id] = Boolean(it.preparation_verified);
         initSup[it.pharmacy_order_item_id] = it.remaining_quantity ?? "0";
       }
       setPrepQtys(initPrep);
       setPrepVerified(initVer);
       setSupplyQtys(initSup);
+      setScannedBarcodes({});
+      setScannedBatchNumbers({});
+      setBatchScansByItem({});
+      setOverrideReasons({});
       handoverKeyRef.current = `disp-${res.pharmacy_order_id}-v${res.record_version}-${crypto.randomUUID()}`;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not load pharmacy order.");
@@ -68,7 +81,7 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
         const initVer: Record<string, boolean> = {};
         const initSup: Record<string, string> = {};
         for (const it of res.items) {
-          initPrep[it.pharmacy_order_item_id] = it.preparing_quantity !== "0.0000" ? it.preparing_quantity : (it.remaining_quantity ?? "0");
+          initPrep[it.pharmacy_order_item_id] = Number(it.preparing_quantity) > 0 ? it.preparing_quantity : (it.remaining_quantity ?? "0");
           initVer[it.pharmacy_order_item_id] = Boolean(it.preparation_verified);
           initSup[it.pharmacy_order_item_id] = it.remaining_quantity ?? "0";
         }
@@ -84,6 +97,26 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
       cancelled = true;
     };
   }, [hospitalId, orderId]);
+
+  useEffect(() => {
+    if (!hospitalId) return;
+    const stopWs = connectQueueWebSocket(() => {}, {
+      hospitalId,
+      getWsTicket: () => fetchStaffWsTicket(hospitalId),
+      onAnyEvent: (ev) => {
+        const evt = typeof ev.event === "string" ? ev.event : "";
+        if (evt.startsWith("pharmacy.") || evt.startsWith("inventory.")) {
+          void loadOrder();
+        }
+      },
+      onReconnect: () => {
+        void loadOrder();
+      },
+    });
+    return () => {
+      stopWs();
+    };
+  }, [hospitalId, loadOrder]);
 
   if (!workspace?.identity) return null;
 
@@ -133,15 +166,28 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
     try {
       const itemsToSupply = order.items
         .filter((it) => Number(supplyQtys[it.pharmacy_order_item_id] ?? 0) > 0 && it.quantity_unit)
-        .map((it) => ({
-          pharmacy_order_item_id: it.pharmacy_order_item_id,
-          supplied_quantity: supplyQtys[it.pharmacy_order_item_id],
-          quantity_unit: it.quantity_unit as string,
-          medication_identity_reference: it.medication_name,
-          ...(scannedBarcodes[it.pharmacy_order_item_id]?.trim()
-            ? { scanned_barcode: scannedBarcodes[it.pharmacy_order_item_id].trim() }
-            : {}),
-        }));
+        .map((it) => {
+          const itemBatchMap = batchScansByItem[it.pharmacy_order_item_id] ?? {};
+          const batchScans = Object.entries(itemBatchMap)
+            .filter(([, code]) => code.trim().length > 0)
+            .map(([batch_number, code]) => ({ batch_number, scanned_barcode: code.trim() }));
+          return {
+            pharmacy_order_item_id: it.pharmacy_order_item_id,
+            supplied_quantity: supplyQtys[it.pharmacy_order_item_id],
+            quantity_unit: it.quantity_unit as string,
+            medication_identity_reference: it.medication_name,
+            ...(batchScans.length > 0 ? { batch_scans: batchScans } : {}),
+            ...(batchScans.length === 0 && scannedBarcodes[it.pharmacy_order_item_id]?.trim()
+              ? { scanned_barcode: scannedBarcodes[it.pharmacy_order_item_id].trim() }
+              : {}),
+            ...(batchScans.length === 0 && scannedBatchNumbers[it.pharmacy_order_item_id]?.trim()
+              ? { scanned_batch_number: scannedBatchNumbers[it.pharmacy_order_item_id].trim() }
+              : {}),
+            ...(overrideReasons[it.pharmacy_order_item_id]?.trim()
+              ? { barcode_override_reason: overrideReasons[it.pharmacy_order_item_id].trim() }
+              : {}),
+          };
+        });
       const idempKey = handoverKeyRef.current || `disp-${order.pharmacy_order_id}-v${order.record_version}`;
       const updated = await dispensePharmacyOrder(workspace.hospitalId, order.pharmacy_order_id, idempKey, {
         expected_record_version: order.record_version,
@@ -150,6 +196,16 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
         items: itemsToSupply,
       });
       setOrder(updated);
+      const nextSup: Record<string, string> = {};
+      for (const it of updated.items) {
+        nextSup[it.pharmacy_order_item_id] = it.remaining_quantity ?? "0";
+      }
+      setSupplyQtys(nextSup);
+      setScannedBarcodes({});
+      setScannedBatchNumbers({});
+      setBatchScansByItem({});
+      setOverrideReasons({});
+      handoverKeyRef.current = `disp-${updated.pharmacy_order_id}-v${updated.record_version}-${crypto.randomUUID()}`;
       setShowConfirmModal(false);
       setNotice(`Handover recorded. Order status: ${updated.fulfillment_status.toUpperCase()}`);
     } catch (err) {
@@ -190,6 +246,42 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
       setNotice("FEFO inventory stock reserved for this order.");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not reserve stock.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenewReservation = async () => {
+    if (!workspace.hospitalId || !order) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await renewOrderReservation(workspace.hospitalId, order.pharmacy_order_id);
+      await loadOrder();
+      setNotice("Reservation window renewed.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not renew reservation.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReleaseReservation = async () => {
+    if (!workspace.hospitalId || !order) return;
+    const reason = releaseReason.trim() || "Manual pharmacist release";
+    if (reason.length < 5) {
+      setErrorMsg("Enter a release reason of at least 5 characters.");
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await releaseOrderReservation(workspace.hospitalId, order.pharmacy_order_id, reason);
+      setReleaseReason("");
+      await loadOrder();
+      setNotice("Active reservation released.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not release reservation.");
     } finally {
       setBusy(false);
     }
@@ -370,15 +462,81 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
                         Prepared &amp; verified ({it.medication_name} {it.strength ?? ""}{it.strength_unit ?? ""})
                       </label>
                       <label className="col-span-2 block">
-                        <span className="text-[11px] text-slate-500">Scan Barcode (optional verify)</span>
+                        <span className="text-[11px] text-slate-500">Scan Barcode (Product / GS1 Batch)</span>
                         <input
                           type="text"
-                          placeholder={it.inventory?.barcode ?? "Product / GS1 barcode"}
+                          placeholder={it.inventory?.barcode ?? "01<GTIN>10<BATCH> or barcode"}
                           value={scannedBarcodes[it.pharmacy_order_item_id] ?? ""}
                           onChange={(e) => setScannedBarcodes((p) => ({ ...p, [it.pharmacy_order_item_id]: e.target.value }))}
                           className="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-mono"
                         />
                       </label>
+                      <label className="col-span-1 block">
+                        <span className="text-[11px] text-slate-500">Batch # (if plain barcode)</span>
+                        <input
+                          type="text"
+                          placeholder={it.inventory?.suggested_batch_number ?? "BATCH-A"}
+                          value={scannedBatchNumbers[it.pharmacy_order_item_id] ?? ""}
+                          onChange={(e) => setScannedBatchNumbers((p) => ({ ...p, [it.pharmacy_order_item_id]: e.target.value }))}
+                          className="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-mono"
+                        />
+                      </label>
+                      <label className="col-span-1 block">
+                        <span className="text-[11px] text-slate-500">Override Reason (auth only)</span>
+                        <input
+                          type="text"
+                          placeholder="Emergency override reason"
+                          value={overrideReasons[it.pharmacy_order_item_id] ?? ""}
+                          onChange={(e) => setOverrideReasons((p) => ({ ...p, [it.pharmacy_order_item_id]: e.target.value }))}
+                          className="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                        />
+                      </label>
+                      {it.inventory?.reserved_batches && it.inventory.reserved_batches.length > 0 && (
+                        <div className="col-span-2 sm:col-span-5 rounded-lg border border-indigo-200 bg-indigo-50/60 p-2.5 space-y-2">
+                          <div className="text-[11px] font-bold text-indigo-950">
+                            Reserved Batch Allocations ({it.inventory.reserved_batches.length} batch{it.inventory.reserved_batches.length > 1 ? "es" : ""})
+                          </div>
+                          <div className="grid sm:grid-cols-2 gap-2">
+                            {it.inventory.reserved_batches.map((rb) => {
+                              const bNum = rb.batch_number ?? rb.batch_id.slice(0, 8);
+                              const scannedVal = batchScansByItem[it.pharmacy_order_item_id]?.[bNum] ?? "";
+                              return (
+                                <div key={rb.reservation_item_id} className="rounded-lg border border-indigo-100 bg-white p-2 text-[11px] space-y-1">
+                                  <div className="flex items-center justify-between">
+                                    <strong className="font-mono text-slate-900">{bNum}</strong>
+                                    <span className="text-slate-500">
+                                      Rem: <strong>{rb.remaining_quantity}</strong> {rb.unit} · Exp: {rb.expiry_date ?? "N/A"}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      aria-label={`Scan barcode for batch ${bNum}`}
+                                      placeholder={`Scan ${bNum} (e.g. 01...10${bNum})`}
+                                      value={scannedVal}
+                                      onChange={(e) =>
+                                        setBatchScansByItem((p) => ({
+                                          ...p,
+                                          [it.pharmacy_order_item_id]: {
+                                            ...(p[it.pharmacy_order_item_id] ?? {}),
+                                            [bNum]: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="w-full rounded border border-slate-200 px-2 py-1 text-xs font-mono"
+                                    />
+                                    {scannedVal.trim().length > 0 && (
+                                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0">
+                                        Scanned
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                       {it.inventory?.mapped && (
                         <div className="col-span-2 sm:col-span-5 rounded-lg border border-sky-100 bg-sky-50/70 px-3 py-2 text-[11px] text-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1">
                           <span>
@@ -418,6 +576,29 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
                     className="rounded-xl border border-cyan-300 bg-cyan-50 px-3.5 py-2 text-xs font-semibold text-cyan-900 hover:bg-cyan-100"
                   >
                     Reserve FEFO Stock
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRenewReservation()}
+                    className="rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100"
+                  >
+                    Renew Reservation
+                  </button>
+                  <input
+                    type="text"
+                    placeholder="Release reason (min 5 chars)"
+                    value={releaseReason}
+                    onChange={(e) => setReleaseReason(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleReleaseReservation()}
+                    className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-100"
+                  >
+                    Release Reservation
                   </button>
                   <button
                     type="button"

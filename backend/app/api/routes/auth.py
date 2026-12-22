@@ -31,7 +31,10 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 # Note: InMemoryRateLimiter is process-local. Multi-instance deployments behind a
 # load balancer should back login throttling with a shared store (e.g., Redis) or
 # edge WAF rate limiting in addition to this per-worker limiter.
-_login_rate_limiter = InMemoryRateLimiter(max_requests=5, window_seconds=300)
+_login_rate_limiter = InMemoryRateLimiter(
+    max_requests=get_settings().login_rate_limit_max_attempts,
+    window_seconds=get_settings().login_rate_limit_window_seconds,
+)
 
 
 def reset_login_rate_limiter_for_tests(

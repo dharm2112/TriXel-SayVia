@@ -58,7 +58,7 @@ def handle_authorized_inventory_voice_query(
             ),
         }
 
-    if any(k in low for k in ("expir", "एक्सपायर", "સમાપ્ત", "મુદત")):
+    if any(k in low for k in ("expir", "एक्सपायर", "એક્સપાયર", "સમાપ્ત", "મુદત")):
         today = _hospital_today(db, hospital_id)
         cutoff = today + timedelta(days=30)
         batches = db.scalars(

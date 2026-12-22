@@ -94,9 +94,26 @@ def _make_staff(
 
 
 def _seed_hospital(db: Session) -> Hospital:
-    seed_demo_data(db)
-    hosp = db.scalar(select(Hospital).limit(1))
-    assert hosp is not None
+    hosp = Hospital(
+        hospital_id=uuid4(),
+        name=f"Isolated Inv Hospital {uuid4().hex[:6]}",
+        address="100 Test Way",
+        phone="555-0100",
+        opening_hours="08:00-20:00",
+        timezone="Asia/Kolkata",
+        is_active=True,
+    )
+    db.add(hosp)
+    db.flush()
+    db.add(
+        Department(
+            department_id=uuid4(),
+            hospital_id=hosp.hospital_id,
+            name="General Medicine",
+            description="Isolated test department",
+        )
+    )
+    db.commit()
     return hosp
 
 
@@ -267,7 +284,14 @@ def test_phase6_procurement_fefo_partial_dispensing_and_reconciliation(client: T
         db_session, hospital_id=hosp.hospital_id, role=StaffRole.PHARMACIST.value, email=f"ph6-{uuid4()}@example.com"
     )
 
-    # Enable inventory module for hospital
+    loc_main = create_inventory_location(
+        db_session, hospital_id=hosp.hospital_id, actor_user_id=inv_u.user_id, code="MAIN-PHARM", name="Main Pharmacy"
+    )
+    loc_sat = create_inventory_location(
+        db_session, hospital_id=hosp.hospital_id, actor_user_id=inv_u.user_id, code="SAT-PHARM", name="Satellite Pharmacy"
+    )
+
+    # Enable inventory module for hospital (after dispensable location is configured)
     cfg_res = client.post(
         "/api/v1/inventory/config",
         json={"inventory_enabled": True, "enforce_strict_mapping": True},
@@ -286,13 +310,6 @@ def test_phase6_procurement_fefo_partial_dispensing_and_reconciliation(client: T
     )
     db_session.add(cat)
     db_session.commit()
-
-    loc_main = create_inventory_location(
-        db_session, hospital_id=hosp.hospital_id, actor_user_id=inv_u.user_id, code="MAIN-PHARM", name="Main Pharmacy"
-    )
-    loc_sat = create_inventory_location(
-        db_session, hospital_id=hosp.hospital_id, actor_user_id=inv_u.user_id, code="SAT-PHARM", name="Satellite Pharmacy"
-    )
     sup = create_supplier(
         db_session, hospital_id=hosp.hospital_id, actor_user_id=inv_u.user_id, supplier_code="SUP-01", name="Synthetic Pharma"
     )
@@ -453,7 +470,7 @@ def test_phase6_procurement_fefo_partial_dispensing_and_reconciliation(client: T
                     "pharmacy_order_item_id": str(oi.pharmacy_order_item_id),
                     "supplied_quantity": "30",
                     "quantity_unit": "tablets",
-                    "scanned_barcode": "08909999000111",
+                    "scanned_barcode": "010890999900011110BATCH-A",
                 }
             ],
         },
@@ -474,7 +491,17 @@ def test_phase6_procurement_fefo_partial_dispensing_and_reconciliation(client: T
         json={
             "expected_record_version": disp_1.json()["record_version"],
             "confirm_handover": True,
-            "items": [{"pharmacy_order_item_id": str(oi.pharmacy_order_item_id), "supplied_quantity": "20", "quantity_unit": "tablets"}],
+            "items": [
+                {
+                    "pharmacy_order_item_id": str(oi.pharmacy_order_item_id),
+                    "supplied_quantity": "20",
+                    "quantity_unit": "tablets",
+                    "batch_scans": [
+                        {"batch_number": "BATCH-A", "scanned_barcode": "010890999900011110BATCH-A"},
+                        {"batch_number": "BATCH-B", "scanned_barcode": "010890999900011110BATCH-B"},
+                    ],
+                }
+            ],
         },
         cookies=pharm_cookies,
         headers={**pharm_headers, "Idempotency-Key": "disp-p6-2"},
@@ -621,7 +648,14 @@ def test_phase6_recall_blocks_handover_and_amendment_reconciliation(client: Test
         json={
             "expected_record_version": order.record_version,
             "confirm_handover": True,
-            "items": [{"pharmacy_order_item_id": str(oi.pharmacy_order_item_id), "supplied_quantity": "10", "quantity_unit": "tablets"}],
+            "items": [
+                {
+                    "pharmacy_order_item_id": str(oi.pharmacy_order_item_id),
+                    "supplied_quantity": "10",
+                    "quantity_unit": "tablets",
+                    "scanned_batch_number": "REC-LOT-1",
+                }
+            ],
         },
         cookies=pharm_cookies,
         headers={**pharm_headers, "Idempotency-Key": "disp-recalled"},

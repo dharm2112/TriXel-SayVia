@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["HOSPITAL_ID"] = "11111111-1111-4111-8111-111111111111"
 os.environ["APP_ENV"] = "development"
+os.environ.setdefault("PAYMENT_PROVIDER", "fake_local")
 os.environ["SESSION_SECRET"] = "voicecare-test-session-secret-not-for-production"
 os.environ["SESSION_COOKIE_SECURE"] = "false"
 os.environ["SPEECH_PROVIDER"] = "azure"

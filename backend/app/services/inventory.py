@@ -105,6 +105,87 @@ def get_or_create_inventory_config(db: Session, hospital_id: UUID) -> HospitalIn
     return cfg
 
 
+def get_cutover_readiness(db: Session, *, hospital_id: UUID) -> dict[str, object]:
+    """Evaluate hospital readiness for safe inventory activation or deactivation."""
+    cfg = get_or_create_inventory_config(db, hospital_id)
+    active_locs = db.scalar(
+        select(func.count(InventoryLocation.location_id)).where(
+            InventoryLocation.hospital_id == hospital_id,
+            InventoryLocation.is_active.is_(True),
+            InventoryLocation.is_dispensable.is_(True),
+        )
+    ) or 0
+    total_prods = db.scalar(
+        select(func.count(InventoryProduct.product_id)).where(
+            InventoryProduct.hospital_id == hospital_id,
+            InventoryProduct.is_active.is_(True),
+        )
+    ) or 0
+    mapped_prods = db.scalar(
+        select(func.count(InventoryProduct.product_id)).where(
+            InventoryProduct.hospital_id == hospital_id,
+            InventoryProduct.is_active.is_(True),
+            InventoryProduct.mapping_verified.is_(True),
+        )
+    ) or 0
+    missing_expiry_batches = db.scalar(
+        select(func.count(InventoryBatch.batch_id))
+        .join(InventoryProduct, InventoryProduct.product_id == InventoryBatch.product_id)
+        .where(
+            InventoryBatch.hospital_id == hospital_id,
+            InventoryBatch.status == "available",
+            InventoryProduct.requires_expiry_tracking.is_(True),
+            InventoryBatch.expiry_date.is_(None),
+        )
+    ) or 0
+    open_orders = db.scalar(
+        select(func.count(PharmacyOrder.pharmacy_order_id)).where(
+            PharmacyOrder.hospital_id == hospital_id,
+            PharmacyOrder.fulfillment_status.in_(["pending", "under_review", "preparing", "ready_for_collection", "partially_dispensed"]),
+        )
+    ) or 0
+    active_reservations = db.scalar(
+        select(func.count(InventoryReservation.reservation_id)).where(
+            InventoryReservation.hospital_id == hospital_id,
+            InventoryReservation.status.in_(["active", "picked", "partially_consumed"]),
+        )
+    ) or 0
+    recon = verify_ledger_reconciliation(db, hospital_id=hospital_id)
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if active_locs == 0:
+        blockers.append("No active dispensable storage location is configured.")
+    if not recon["consistent"]:
+        blockers.append(f"Ledger reconciliation has {len(recon['discrepancies'])} unresolved discrepancy(s).")
+    if missing_expiry_batches > 0:
+        blockers.append(f"{missing_expiry_batches} active batch(es) require expiry dates.")
+    if total_prods > 0 and mapped_prods == 0:
+        warnings.append("No active inventory products have verified medication catalog mappings.")
+    if open_orders > 0:
+        warnings.append(f"{open_orders} open pharmacy order(s) exist.")
+
+    return {
+        "hospital_id": str(hospital_id),
+        "inventory_enabled": cfg.inventory_enabled,
+        "enforce_strict_mapping": cfg.enforce_strict_mapping,
+        "require_barcode_on_dispense": cfg.require_barcode_on_dispense,
+        "ready_for_activation": len(blockers) == 0,
+        "safe_for_deactivation": int(active_reservations) == 0,
+        "blockers": blockers,
+        "warnings": warnings,
+        "metrics": {
+            "active_dispensable_locations": int(active_locs),
+            "active_products": int(total_prods),
+            "verified_mapped_products": int(mapped_prods),
+            "missing_expiry_batches": int(missing_expiry_batches),
+            "open_pharmacy_orders": int(open_orders),
+            "active_reservations": int(active_reservations),
+            "ledger_consistent": bool(recon["consistent"]),
+        },
+    }
+
+
 def activate_inventory_module(
     db: Session,
     *,
@@ -112,10 +193,40 @@ def activate_inventory_module(
     actor_user_id: UUID,
     enabled: bool = True,
     enforce_strict_mapping: bool = True,
+    require_barcode_on_dispense: bool | None = None,
+    enforce_readiness_check: bool = False,
+    reason: str | None = None,
 ) -> dict[str, object]:
     cfg = get_or_create_inventory_config(db, hospital_id)
+    if enabled and enforce_readiness_check:
+        readiness = get_cutover_readiness(db, hospital_id=hospital_id)
+        if not readiness["ready_for_activation"]:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "CUTOVER_NOT_READY",
+                    "message": "; ".join(readiness["blockers"]),
+                },
+            )
+    if not enabled and cfg.inventory_enabled:
+        active_res = db.scalar(
+            select(func.count(InventoryReservation.reservation_id)).where(
+                InventoryReservation.hospital_id == hospital_id,
+                InventoryReservation.status.in_(["active", "picked", "partially_consumed"]),
+            )
+        ) or 0
+        if active_res > 0:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "ACTIVE_RESERVATIONS_EXIST",
+                    "message": "Release or complete active inventory reservations before disabling inventory.",
+                },
+            )
     cfg.inventory_enabled = enabled
     cfg.enforce_strict_mapping = enforce_strict_mapping
+    if require_barcode_on_dispense is not None:
+        cfg.require_barcode_on_dispense = require_barcode_on_dispense
     if enabled and cfg.activated_at is None:
         cfg.activated_at = datetime.now(timezone.utc)
         cfg.activated_by_user_id = actor_user_id
@@ -127,7 +238,12 @@ def activate_inventory_module(
         actor_user_id=actor_user_id,
         target_type="hospital_inventory_config",
         target_id=hospital_id,
-        details={"enabled": enabled, "strict_mapping": enforce_strict_mapping},
+        details={
+            "enabled": enabled,
+            "strict_mapping": enforce_strict_mapping,
+            "require_barcode_on_dispense": cfg.require_barcode_on_dispense,
+            **({"reason": reason.strip()} if reason and reason.strip() else {}),
+        },
         commit=False,
     )
     db.commit()
@@ -135,6 +251,7 @@ def activate_inventory_module(
         "hospital_id": str(hospital_id),
         "inventory_enabled": cfg.inventory_enabled,
         "enforce_strict_mapping": cfg.enforce_strict_mapping,
+        "require_barcode_on_dispense": cfg.require_barcode_on_dispense,
         "activated_at": cfg.activated_at.isoformat() if cfg.activated_at else None,
     }
 
@@ -550,6 +667,87 @@ def select_fefo_allocations(
     return allocations
 
 
+def expire_stale_reservations(
+    db: Session,
+    *,
+    hospital_id: UUID | None = None,
+    now: datetime | None = None,
+    batch_limit: int = 100,
+    commit: bool = True,
+) -> dict[str, int]:
+    """Atomically and idempotently expire overdue reservations, releasing unconsumed stock without touching physical stock."""
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+
+    stmt = (
+        select(InventoryReservation)
+        .where(
+            InventoryReservation.status.in_(["active", "picked", "partially_consumed"]),
+            InventoryReservation.expires_at <= current_time,
+        )
+        .order_by(InventoryReservation.expires_at.asc(), InventoryReservation.reservation_id.asc())
+        .limit(batch_limit)
+        .with_for_update(skip_locked=True)
+    )
+    if hospital_id is not None:
+        stmt = stmt.where(InventoryReservation.hospital_id == hospital_id)
+
+    expired_hdrs = db.scalars(stmt).all()
+    if not expired_hdrs:
+        return {"expired_reservations": 0, "released_items": 0}
+
+    released_items_count = 0
+    touched_hospitals: set[UUID] = set()
+    for hdr in expired_hdrs:
+        res_items = db.scalars(
+            select(InventoryReservationItem)
+            .where(
+                InventoryReservationItem.reservation_id == hdr.reservation_id,
+                InventoryReservationItem.status == "active",
+            )
+            .order_by(InventoryReservationItem.reservation_item_id.asc())
+            .with_for_update()
+        ).all()
+        for ri in res_items:
+            unconsumed = Decimal(ri.reserved_quantity) - Decimal(ri.consumed_quantity)
+            if unconsumed > Decimal("0"):
+                bal = db.scalar(
+                    select(InventoryBalance)
+                    .where(
+                        InventoryBalance.hospital_id == hdr.hospital_id,
+                        InventoryBalance.product_id == ri.product_id,
+                        InventoryBalance.batch_id == ri.batch_id,
+                        InventoryBalance.location_id == ri.location_id,
+                    )
+                    .with_for_update()
+                )
+                if bal is not None:
+                    bal.reserved_quantity = max(Decimal("0"), Decimal(bal.reserved_quantity) - unconsumed)
+                    bal.record_version += 1
+            ri.status = "expired"
+            released_items_count += 1
+        hdr.status = "expired"
+        touched_hospitals.add(hdr.hospital_id)
+        record_audit_event(
+            db,
+            "inventory.reservation.expired",
+            "success",
+            hospital_id=hdr.hospital_id,
+            actor_user_id=None,
+            target_type="pharmacy_order",
+            target_id=hdr.pharmacy_order_id,
+            details={"reservation_id": str(hdr.reservation_id)},
+            commit=False,
+        )
+
+    if commit:
+        db.commit()
+        for hid in touched_hospitals:
+            _emit_inventory_ws_event(hid, "inventory.reservation_expired", {"expired_reservations": len(expired_hdrs)})
+    return {"expired_reservations": len(expired_hdrs), "released_items": released_items_count}
+
+
 def reserve_inventory_for_pharmacy_order(
     db: Session,
     *,
@@ -561,6 +759,7 @@ def reserve_inventory_for_pharmacy_order(
     item_quantities: dict[UUID, Decimal] | None = None,
 ) -> dict[str, object]:
     """Transactionally reserve FEFO-eligible stock for a pharmacy order without reducing physical stock."""
+    expire_stale_reservations(db, hospital_id=hospital_id, commit=False)
     order = db.scalar(
         select(PharmacyOrder)
         .where(PharmacyOrder.hospital_id == hospital_id, PharmacyOrder.pharmacy_order_id == order_id)
@@ -720,6 +919,55 @@ def reserve_inventory_for_pharmacy_order(
     db.commit()
     _emit_inventory_ws_event(hospital_id, "inventory.stock_reserved", {"pharmacy_order_id": str(order.pharmacy_order_id)})
     return {"pharmacy_order_id": str(order.pharmacy_order_id), "reservations": created_reservations}
+
+
+def renew_reservation_for_pharmacy_order(
+    db: Session,
+    *,
+    hospital_id: UUID,
+    order_id: UUID,
+    actor_user_id: UUID,
+    ttl_minutes: int = 120,
+    min_shelf_life_days: int = 0,
+) -> dict[str, object]:
+    """Extend active reservation TTL or re-reserve unconsumed order balances if expired."""
+    expire_stale_reservations(db, hospital_id=hospital_id, commit=False)
+    now = datetime.now(timezone.utc)
+    new_exp = now + timedelta(minutes=ttl_minutes)
+    active_hdrs = db.scalars(
+        select(InventoryReservation)
+        .where(
+            InventoryReservation.hospital_id == hospital_id,
+            InventoryReservation.pharmacy_order_id == order_id,
+            InventoryReservation.status.in_(["active", "picked", "partially_consumed"]),
+        )
+        .with_for_update()
+    ).all()
+    if active_hdrs:
+        for hdr in active_hdrs:
+            hdr.expires_at = new_exp
+        record_audit_event(
+            db,
+            "inventory.reservation.renewed",
+            "success",
+            hospital_id=hospital_id,
+            actor_user_id=actor_user_id,
+            target_type="pharmacy_order",
+            target_id=order_id,
+            details={"expires_at": new_exp.isoformat()},
+            commit=False,
+        )
+        db.commit()
+        _emit_inventory_ws_event(hospital_id, "inventory.reservation_renewed", {"pharmacy_order_id": str(order_id)})
+        return {"pharmacy_order_id": str(order_id), "renewed": len(active_hdrs), "expires_at": new_exp.isoformat()}
+    return reserve_inventory_for_pharmacy_order(
+        db,
+        hospital_id=hospital_id,
+        order_id=order_id,
+        actor_user_id=actor_user_id,
+        ttl_minutes=ttl_minutes,
+        min_shelf_life_days=min_shelf_life_days,
+    )
 
 
 def release_reservations_for_order(
@@ -912,13 +1160,17 @@ def evaluate_product_and_expiry_alerts(
 
 
 def verify_ledger_reconciliation(db: Session, *, hospital_id: UUID) -> dict[str, object]:
-    """Verify physical balances == sum(movements) and reserved_quantity == sum(active reservation items)."""
+    """Verify bi-directional ledger consistency: balances vs movements, orphan movements, reservations, and dispense allocations."""
+    from app.models import DispenseBatchAllocation
+
     balances = db.scalars(
         select(InventoryBalance).where(InventoryBalance.hospital_id == hospital_id)
     ).all()
     discrepancies: list[dict[str, object]] = []
+    seen_keys: set[tuple[UUID, UUID, UUID]] = set()
 
     for bal in balances:
+        seen_keys.add((bal.product_id, bal.batch_id, bal.location_id))
         mov_sum = db.scalar(
             select(func.coalesce(func.sum(InventoryMovement.signed_quantity), 0)).where(
                 InventoryMovement.hospital_id == hospital_id,
@@ -963,6 +1215,62 @@ def verify_ledger_reconciliation(db: Session, *, hospital_id: UUID) -> dict[str,
                     "active_reservations": str(active_res_qty),
                 }
             )
+
+    # Check orphan movements without a balance row
+    mov_groups = db.execute(
+        select(
+            InventoryMovement.product_id,
+            InventoryMovement.batch_id,
+            InventoryMovement.location_id,
+            func.coalesce(func.sum(InventoryMovement.signed_quantity), 0),
+        )
+        .where(InventoryMovement.hospital_id == hospital_id)
+        .group_by(InventoryMovement.product_id, InventoryMovement.batch_id, InventoryMovement.location_id)
+    ).all()
+    for pid, bid, lid, net_qty in mov_groups:
+        if (pid, bid, lid) not in seen_keys and Decimal(str(net_qty or 0)) != Decimal("0"):
+            discrepancies.append(
+                {
+                    "type": "orphan_movement_without_balance",
+                    "product_id": str(pid),
+                    "batch_id": str(bid),
+                    "location_id": str(lid),
+                    "ledger_quantity": str(Decimal(str(net_qty))),
+                }
+            )
+
+    # Check total DispenseBatchAllocation vs total dispensing movements
+    alloc_sum = Decimal(
+        str(
+            db.scalar(
+                select(func.coalesce(func.sum(DispenseBatchAllocation.allocated_quantity), 0)).where(
+                    DispenseBatchAllocation.hospital_id == hospital_id
+                )
+            )
+            or 0
+        )
+    )
+    disp_mov_sum = abs(
+        Decimal(
+            str(
+                db.scalar(
+                    select(func.coalesce(func.sum(InventoryMovement.signed_quantity), 0)).where(
+                        InventoryMovement.hospital_id == hospital_id,
+                        InventoryMovement.movement_type == "dispensing",
+                    )
+                )
+                or 0
+            )
+        )
+    )
+    if alloc_sum != disp_mov_sum:
+        discrepancies.append(
+            {
+                "type": "dispense_allocation_vs_movement_mismatch",
+                "allocated_quantity": str(alloc_sum),
+                "dispensing_movement_quantity": str(disp_mov_sum),
+            }
+        )
 
     return {
         "hospital_id": str(hospital_id),

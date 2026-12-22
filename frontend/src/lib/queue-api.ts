@@ -1,4 +1,20 @@
+import { readCsrfToken } from "@/lib/api/client";
 import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "@/lib/fetch-utils";
+
+export async function fetchStaffWsTicket(hospitalId: string): Promise<string | null> {
+  const headers = new Headers();
+  headers.set("X-Hospital-ID", hospitalId);
+  const csrf = readCsrfToken();
+  if (csrf) headers.set("X-CSRF-Token", csrf);
+  const res = await fetchWithTimeout(
+    "/api/v1/staff/ws-ticket",
+    { method: "POST", headers, credentials: "include", cache: "no-store" },
+    DEFAULT_FETCH_TIMEOUT_MS,
+  ).catch(() => null);
+  if (!res || !res.ok) return null;
+  const body = (await res.json().catch(() => null)) as { ws_ticket?: string } | null;
+  return body?.ws_ticket ?? null;
+}
 
 export interface PublicQueueStatus {
   queue_entry_id: string;
@@ -79,10 +95,13 @@ export async function fetchPublicQueueStatus(params: {
 export function connectQueueWebSocket(
   onMessage: (snapshot: QueueWsSnapshot) => void,
   options?: {
+    hospitalId?: string | null;
     doctorId?: string | null;
     wsTicket?: string | null;
     getWsTicket?: (() => Promise<string | null>) | null;
     trackingSession?: string | null;
+    onAnyEvent?: (payload: Record<string, unknown>) => void;
+    onReconnect?: () => void;
     onStatusChange?: (status: "connected" | "reconnecting" | "polling") => void;
   },
 ): () => void {
@@ -97,6 +116,8 @@ export function connectQueueWebSocket(
   let socket: WebSocket | null = null;
   let closed = false;
   let attempt = 0;
+  let hadConnected = false;
+  const seenEventIds = new Set<string>();
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -115,6 +136,7 @@ export function connectQueueWebSocket(
     if (closed) return;
     try {
       const qs = new URLSearchParams();
+      if (options?.hospitalId) qs.set("hospital_id", options.hospitalId);
       if (options?.doctorId) qs.set("doctor_id", options.doctorId);
       let activeTicket = options?.wsTicket ?? null;
       if (options?.getWsTicket) {
@@ -130,11 +152,16 @@ export function connectQueueWebSocket(
 
       socket = new WebSocket(wsUrl);
       socket.onopen = () => {
+        const isReconnect = hadConnected;
+        hadConnected = true;
         attempt = 0;
         if (options?.trackingSession && !activeTicket && socket?.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: "auth", tracking_session: options.trackingSession }));
         }
         options?.onStatusChange?.("connected");
+        if (isReconnect) {
+          options?.onReconnect?.();
+        }
         heartbeatTimer = setInterval(() => {
           try {
             if (socket?.readyState === WebSocket.OPEN) {
@@ -147,9 +174,21 @@ export function connectQueueWebSocket(
       };
       socket.onmessage = (event) => {
         try {
-          const parsed = JSON.parse(String(event.data)) as QueueWsSnapshot;
+          const parsed = JSON.parse(String(event.data)) as QueueWsSnapshot & Record<string, unknown>;
+          const eventId = typeof parsed?.event_id === "string" ? parsed.event_id : null;
+          if (eventId) {
+            if (seenEventIds.has(eventId)) return;
+            seenEventIds.add(eventId);
+            if (seenEventIds.size > 500) {
+              const first = seenEventIds.values().next().value;
+              if (first) seenEventIds.delete(first);
+            }
+          }
           if (parsed && parsed.event === "queue.updated") {
             onMessage(parsed);
+          }
+          if (parsed && options?.onAnyEvent) {
+            options.onAnyEvent(parsed);
           }
         } catch {
           // Ignore malformed WS frame

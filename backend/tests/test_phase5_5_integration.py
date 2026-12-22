@@ -407,6 +407,7 @@ def test_phase5_5_demo_prescription_blocked_in_production(client: TestClient, db
 
     prod_settings = Settings(
         APP_ENV="production",
+        payment_provider="disabled",
         hospital_id=hospital.hospital_id,
         session_cookie_secure=True,
         frontend_origin="https://sayvia.example",
@@ -767,9 +768,26 @@ def test_phase5_5_pg17_concurrency_and_explain_analyze() -> None:
     engine = create_engine(pg_url, pool_pre_ping=True)
     SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     with SessionLocal() as db:
-        seed_demo_data(db)
-        hospital = db.scalar(select(Hospital).limit(1))
-        assert hospital is not None
+        hospital = Hospital(
+            hospital_id=uuid4(),
+            name=f"Isolated Ph55 Hospital {uuid4().hex[:6]}",
+            address="100 Test Way",
+            phone="555-0100",
+            opening_hours="08:00-20:00",
+            timezone="Asia/Kolkata",
+            is_active=True,
+        )
+        db.add(hospital)
+        db.flush()
+        db.add(
+            Department(
+                department_id=uuid4(),
+                hospital_id=hospital.hospital_id,
+                name="General Medicine",
+                description="Isolated test department",
+            )
+        )
+        db.commit()
         doc, doc_user, _dc, _dh, patient, _bk, enc_id, _appt_id = _setup_encounter(db, hospital_id=hospital.hospital_id)
         approved = _approve_std_rx(
             db, hospital_id=hospital.hospital_id, encounter_id=enc_id, doctor_id=doc.doctor_id, doc_user_id=doc_user.user_id, qty="10"
@@ -822,6 +840,8 @@ def test_phase5_5_pg17_concurrency_and_explain_analyze() -> None:
     settings = get_settings()
 
     def _attempt_dispense(idx: int, ver: int) -> str:
+        from fastapi import HTTPException
+
         with SessionLocal() as s:
             try:
                 dispense_medications_atomic(
@@ -837,8 +857,9 @@ def test_phase5_5_pg17_concurrency_and_explain_analyze() -> None:
                     verification_method="mrn_and_dob",
                 )
                 return "ok"
-            except Exception as exc:
-                return type(exc).__name__
+            except HTTPException as exc:
+                code = exc.detail.get("code") if isinstance(exc.detail, dict) else str(exc.detail)
+                return f"{exc.status_code}:{code}"
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda i: _attempt_dispense(i, expected_ver), range(8)))

@@ -357,10 +357,29 @@ def test_postgres_20_concurrent_pharmacists_no_overdispense() -> None:
     engine = create_engine(pg_url)
     SessionMaker = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     settings = get_settings()
-    hospital_id = settings.hospital_id
+    hospital_id = uuid4()
 
     with SessionMaker() as db:
-        seed_demo_data(db)
+        hosp = Hospital(
+            hospital_id=hospital_id,
+            name=f"Isolated Ph5 Hospital {hospital_id.hex[:6]}",
+            address="100 Test Way",
+            phone="555-0100",
+            opening_hours="08:00-20:00",
+            timezone="Asia/Kolkata",
+            is_active=True,
+        )
+        db.add(hosp)
+        db.flush()
+        db.add(
+            Department(
+                department_id=uuid4(),
+                hospital_id=hospital_id,
+                name="General Medicine",
+                description="Isolated test department",
+            )
+        )
+        db.commit()
         _, _, _, _, _, rx, _ = _setup_approved_rx(db, hospital_id=hospital_id, with_quantity=True)
         pharm_user, _, _ = _make_staff(db, hospital_id=hospital_id, role=StaffRole.PHARMACIST.value, email=f"pgph-{uuid4()}@example.com")
         order = db.scalar(select(PharmacyOrder).where(PharmacyOrder.prescription_id == UUID(str(rx["prescription_id"]))))

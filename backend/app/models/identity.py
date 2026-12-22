@@ -52,7 +52,8 @@ class HospitalMembership(Base):
         UniqueConstraint("hospital_id", "user_id", name="uq_hospital_memberships_hospital_user"),
         CheckConstraint(
             "role IN ('hospital_admin', 'receptionist', 'doctor', "
-            "'laboratory_staff', 'pharmacist', 'inventory_manager', 'emergency_staff')",
+            "'laboratory_staff', 'pharmacist', 'inventory_manager', "
+            "'cashier', 'billing_manager', 'accountant', 'emergency_staff')",
             name="ck_hospital_memberships_role",
         ),
         Index("ix_hospital_memberships_user_id", "user_id"),

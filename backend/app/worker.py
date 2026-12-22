@@ -9,6 +9,8 @@ import signal
 
 from app.config import get_settings
 from app.db import SessionLocal
+from app.services.billing_engine import reconcile_pending_payments
+from app.services.inventory import expire_stale_reservations
 from app.services.notifications import (
     build_email_provider,
     process_pending_outbox_batch,
@@ -36,6 +38,8 @@ async def run_worker_loop(*, poll_interval_seconds: float = 2.0, max_cycles: int
     cycles = 0
     while not stop_event.is_set():
         with SessionLocal() as db:
+            expire_stale_reservations(db)
+            reconcile_pending_payments(db, settings=settings)
             recover_abandoned_outbox_jobs(db)
             stats = await process_pending_outbox_batch(
                 db,

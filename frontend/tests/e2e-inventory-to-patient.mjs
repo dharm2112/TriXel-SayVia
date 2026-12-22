@@ -190,7 +190,7 @@ async function main() {
 
     const handoverInput = pPage.locator('label:has-text("Handover Now") input');
     await handoverInput.fill("30");
-    await pPage.fill('label:has-text("Scan Barcode") input', "08909999000111");
+    await pPage.fill('label:has-text("Scan Barcode") input', "010890999900011110BATCH-A");
     await pPage.screenshot({ path: path.join(ARTIFACTS_DIR, "15-barcode-verification.png"), fullPage: true });
     await pPage.click('button:has-text("Confirm & Dispense")');
     await pPage.waitForSelector('button:has-text("Confirm Handover")', { timeout: 10000 });

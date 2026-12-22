@@ -8,6 +8,9 @@ class StaffRole(StrEnum):
     LABORATORY_STAFF = "laboratory_staff"
     PHARMACIST = "pharmacist"
     INVENTORY_MANAGER = "inventory_manager"
+    CASHIER = "cashier"
+    BILLING_MANAGER = "billing_manager"
+    ACCOUNTANT = "accountant"
     EMERGENCY_STAFF = "emergency_staff"
 
 
@@ -32,9 +35,29 @@ ROLE_PERMISSIONS: dict[StaffRole, frozenset[str]] = {
             "inventory:recall",
             "inventory:quarantine",
             "inventory:reports",
+            "inventory:barcode:override",
             "procurement:read",
             "procurement:approve",
             "suppliers:manage",
+            "billing:read",
+            "billing:create",
+            "billing:invoice:issue",
+            "billing:invoice:void",
+            "billing:payment:collect",
+            "billing:payment:read",
+            "billing:refund:request",
+            "billing:refund:approve",
+            "billing:discount:request",
+            "billing:discount:approve",
+            "billing:price:manage",
+            "billing:advance:collect",
+            "billing:credit:apply",
+            "billing:shift:open",
+            "billing:shift:close",
+            "billing:reconciliation:read",
+            "billing:reconciliation:manage",
+            "billing:reports:read",
+            "billing:audit:read",
         }
     ),
     StaffRole.RECEPTIONIST: frozenset(
@@ -47,6 +70,10 @@ ROLE_PERMISSIONS: dict[StaffRole, frozenset[str]] = {
             "appointments:book",
             "appointments:cancel",
             "appointments:status:update",
+            "billing:read",
+            "billing:create",
+            "billing:invoice:issue",
+            "billing:payment:read",
         }
     ),
     StaffRole.DOCTOR: frozenset(
@@ -60,6 +87,8 @@ ROLE_PERMISSIONS: dict[StaffRole, frozenset[str]] = {
             "clinical:write",
             "prescriptions:write",
             "inventory:read",
+            "billing:read",
+            "billing:create",
         }
     ),
     StaffRole.LABORATORY_STAFF: frozenset(
@@ -81,6 +110,10 @@ ROLE_PERMISSIONS: dict[StaffRole, frozenset[str]] = {
             "inventory:reserve",
             "inventory:count",
             "procurement:read",
+            "billing:read",
+            "billing:create",
+            "billing:invoice:issue",
+            "billing:payment:read",
         }
     ),
     StaffRole.INVENTORY_MANAGER: frozenset(
@@ -97,9 +130,66 @@ ROLE_PERMISSIONS: dict[StaffRole, frozenset[str]] = {
             "inventory:recall",
             "inventory:quarantine",
             "inventory:reports",
+            "inventory:barcode:override",
             "procurement:read",
             "procurement:create",
             "suppliers:manage",
+        }
+    ),
+    StaffRole.CASHIER: frozenset(
+        {
+            "staff:access",
+            "patients:read",
+            "appointments:read",
+            "billing:read",
+            "billing:create",
+            "billing:invoice:issue",
+            "billing:payment:collect",
+            "billing:payment:read",
+            "billing:refund:request",
+            "billing:discount:request",
+            "billing:advance:collect",
+            "billing:credit:apply",
+            "billing:shift:open",
+            "billing:shift:close",
+        }
+    ),
+    StaffRole.BILLING_MANAGER: frozenset(
+        {
+            "staff:access",
+            "patients:read",
+            "appointments:read",
+            "billing:read",
+            "billing:create",
+            "billing:invoice:issue",
+            "billing:invoice:void",
+            "billing:payment:collect",
+            "billing:payment:read",
+            "billing:refund:request",
+            "billing:refund:approve",
+            "billing:discount:request",
+            "billing:discount:approve",
+            "billing:price:manage",
+            "billing:advance:collect",
+            "billing:credit:apply",
+            "billing:shift:open",
+            "billing:shift:close",
+            "billing:reconciliation:read",
+            "billing:reconciliation:manage",
+            "billing:reports:read",
+            "billing:audit:read",
+        }
+    ),
+    StaffRole.ACCOUNTANT: frozenset(
+        {
+            "staff:access",
+            "patients:read",
+            "billing:read",
+            "billing:payment:read",
+            "billing:reconciliation:read",
+            "billing:reconciliation:manage",
+            "billing:reports:read",
+            "billing:audit:read",
         }
     ),
     StaffRole.EMERGENCY_STAFF: frozenset({"staff:access", "emergency:manage"}),
