@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { useStaffWorkspace } from "../../staff-workspace";
+import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
 import type {
   Appointment,
   AppointmentOptions,
@@ -19,7 +20,7 @@ function todayAsLocalDate(): string {
 }
 
 export default function AppointmentsPage() {
-  const { request, hasPermission, setError } = useStaffWorkspace();
+  const { hospitalId, request, hasPermission, setError } = useStaffWorkspace();
   const [options, setOptions] = useState<AppointmentOptions>({
     departments: [],
     doctors: [],
@@ -319,6 +320,15 @@ export default function AppointmentsPage() {
           )) : null}
         </div>
       </section>
+      <div className="mt-6">
+        <SayviaCopilotPanel
+          roleContext="receptionist"
+          hospitalId={hospitalId}
+          compact
+          title="SAYVIA Reception Copilot"
+          subtitle="Check doctor availability, open slots, and hospital information"
+        />
+      </div>
     </>
   );
 }

@@ -583,7 +583,7 @@ export function VoiceAssistant() {
       </div>
 
       {/* Signature Dark Acoustic Voice Stage */}
-      <div className="rounded-[20px] bg-[#071a19] text-white border border-[#14433f] p-6 flex flex-col items-center text-center space-y-3">
+      <div className="sv-stage rounded-[20px] bg-[#071a19] text-white border border-[#14433f] p-6 flex flex-col items-center text-center space-y-3">
         <VoiceSphere3D
           state={
             (isListening

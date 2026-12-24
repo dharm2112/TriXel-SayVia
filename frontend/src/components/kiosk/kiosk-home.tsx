@@ -539,8 +539,127 @@ export function KioskHome({
         </div>
       </div>
 
+      {/* Quick-Action Services Grid */}
+      <div className="sv-kiosk-links">
+        <h3 className="sr-only">
+          {t.quickActionsTitle}
+        </h3>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          {/* 1. Find a Doctor */}
+          <button
+            type="button"
+            onClick={() => onNavigateAction("doctors")}
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
+          >
+            <div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <Stethoscope className="w-5 h-5 stroke-[2]" aria-hidden="true" />
+              </div>
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
+                {t.qaFindDoctor}
+              </h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
+                {t.qaFindDoctorDesc}
+              </p>
+            </div>
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Browse Doctors
+            </span>
+          </button>
+
+          {/* 2. Book an Appointment */}
+          <button
+            type="button"
+            onClick={() => onNavigateAction("booking")}
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
+          >
+            <div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <Calendar className="w-5 h-5 stroke-[2]" aria-hidden="true" />
+              </div>
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
+                {t.qaBookAppointment}
+              </h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
+                {t.qaBookAppointmentDesc}
+              </p>
+            </div>
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Select Time Slot
+            </span>
+          </button>
+
+          {/* 3. Hospital Navigation */}
+          <button
+            type="button"
+            onClick={() => onNavigateAction("navigation")}
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
+          >
+            <div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <Map className="w-5 h-5 stroke-[2]" aria-hidden="true" />
+              </div>
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
+                {t.qaNavigation}
+              </h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
+                {t.qaNavigationDesc}
+              </p>
+            </div>
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Open Floor Map
+            </span>
+          </button>
+
+          {/* 4. FAQs & Facilities */}
+          <button
+            type="button"
+            onClick={() => onNavigateAction("faqs")}
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
+          >
+            <div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <HelpCircle className="w-5 h-5 stroke-[2]" aria-hidden="true" />
+              </div>
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
+                {t.qaFaqs}
+              </h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
+                {t.qaFaqsDesc}
+              </p>
+            </div>
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              View FAQs
+            </span>
+          </button>
+
+          {/* 5. Check Queue Status */}
+          <button
+            type="button"
+            onClick={() => onNavigateAction("queue")}
+            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
+          >
+            <div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
+                <ListOrdered className="w-5 h-5 stroke-[2]" aria-hidden="true" />
+              </div>
+              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
+                {t.qaQueue}
+              </h4>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
+                {t.qaQueueDesc}
+              </p>
+            </div>
+            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
+              Track Token
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* Voice Assistant Centerpiece Stage */}
-      <div className="relative overflow-hidden rounded-[20px] bg-[#071a19] text-white p-6 sm:p-10 border border-[#14433f] text-center">
+      <div className="sv-stage relative overflow-hidden rounded-[20px] bg-[#071a19] text-white p-6 sm:p-10 border border-[#14433f] text-center">
         <div
           className="absolute inset-x-0 top-0 h-64 pointer-events-none"
           style={{
@@ -884,125 +1003,6 @@ export function KioskHome({
             />
             <span>{t.consentCheckbox}</span>
           </label>
-        </div>
-      </div>
-
-      {/* Quick-Action Services Grid */}
-      <div className="space-y-4">
-        <h3 className="text-xl font-black text-slate-900 tracking-tight">
-          {t.quickActionsTitle}
-        </h3>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {/* 1. Find a Doctor */}
-          <button
-            type="button"
-            onClick={() => onNavigateAction("doctors")}
-            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
-          >
-            <div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
-                <Stethoscope className="w-5 h-5 stroke-[2]" aria-hidden="true" />
-              </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
-                {t.qaFindDoctor}
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
-                {t.qaFindDoctorDesc}
-              </p>
-            </div>
-            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
-              Browse Doctors
-            </span>
-          </button>
-
-          {/* 2. Book an Appointment */}
-          <button
-            type="button"
-            onClick={() => onNavigateAction("booking")}
-            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
-          >
-            <div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
-                <Calendar className="w-5 h-5 stroke-[2]" aria-hidden="true" />
-              </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
-                {t.qaBookAppointment}
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
-                {t.qaBookAppointmentDesc}
-              </p>
-            </div>
-            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
-              Select Time Slot
-            </span>
-          </button>
-
-          {/* 3. Hospital Navigation */}
-          <button
-            type="button"
-            onClick={() => onNavigateAction("navigation")}
-            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
-          >
-            <div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
-                <Map className="w-5 h-5 stroke-[2]" aria-hidden="true" />
-              </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
-                {t.qaNavigation}
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
-                {t.qaNavigationDesc}
-              </p>
-            </div>
-            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
-              Open Floor Map
-            </span>
-          </button>
-
-          {/* 4. FAQs & Facilities */}
-          <button
-            type="button"
-            onClick={() => onNavigateAction("faqs")}
-            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
-          >
-            <div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
-                <HelpCircle className="w-5 h-5 stroke-[2]" aria-hidden="true" />
-              </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
-                {t.qaFaqs}
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
-                {t.qaFaqsDesc}
-              </p>
-            </div>
-            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
-              View FAQs
-            </span>
-          </button>
-
-          {/* 5. Check Queue Status */}
-          <button
-            type="button"
-            onClick={() => onNavigateAction("queue")}
-            className="quick-action-card vc-pressable flex flex-col justify-between p-5 rounded-[16px] bg-white border border-slate-200 hover:border-[#0b4f4a] text-left group min-h-[160px]"
-          >
-            <div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#e6f3f1] text-[#0b4f4a] border border-[#b8ded9] group-hover:bg-[#0b4f4a] group-hover:text-white transition-colors duration-150">
-                <ListOrdered className="w-5 h-5 stroke-[2]" aria-hidden="true" />
-              </div>
-              <h4 className="text-lg font-bold text-slate-900 mt-3 group-hover:text-[#0b4f4a] transition-colors duration-150">
-                {t.qaQueue}
-              </h4>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed font-medium">
-                {t.qaQueueDesc}
-              </p>
-            </div>
-            <span className="text-xs font-bold text-[#0b4f4a] mt-4">
-              Track Token
-            </span>
-          </button>
         </div>
       </div>
 

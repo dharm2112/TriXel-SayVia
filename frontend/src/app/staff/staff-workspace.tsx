@@ -2,6 +2,9 @@
 
 import { fetchWithTimeout } from "@/lib/fetch-utils";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { CalendarDays, Users, Stethoscope, Pill, Boxes, FlaskConical, Receipt, ChartColumn, PanelsTopLeft } from "lucide-react";
+import { SayViaLogo } from "@/components/ui/sayvia-logo";
 import {
   createContext,
   useCallback,
@@ -86,6 +89,7 @@ interface StaffWorkspaceProps {
 }
 
 export function StaffWorkspace({ children, standalone = true }: StaffWorkspaceProps) {
+  const pathname = usePathname();
   const apiBaseUrl = getApiBaseUrl();
   const [identity, setIdentity] = useState<StaffIdentity | null>(null);
   const [hospitalId, setHospitalId] = useState("");
@@ -347,7 +351,7 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
     <StaffWorkspaceContext.Provider value={value}>
       <main className="page-shell">
         <section className="hospital-card staff-card staff-workspace">
-          <p className="eyebrow">SayVia · Staff workflows</p>
+          <Link className="sv-staff-brand" href="/staff"><SayViaLogo size="sm" /> <span>Staff workspace</span></Link>
           {loading ? <p role="status">Checking your staff session…</p> : null}
           {error ? (
             <p className="status-message" role="alert">
@@ -389,10 +393,23 @@ export function StaffWorkspace({ children, standalone = true }: StaffWorkspacePr
                 Signed in as <strong>{identity.display_name}</strong> · {hospitalName}
               </p>
               <nav className="workflow-nav" aria-label="Staff workflows">
-                <Link href="/staff/patients">Patients</Link>
-                <Link href="/staff/appointments">Appointments</Link>
-                {hasPermission("billing:read") ? <Link href="/staff/billing">Billing</Link> : null}
-                <Link href="/staff">Staff portal</Link>
+                {[
+                  { href: "/staff", title: "Staff portal", icon: PanelsTopLeft },
+                  { href: "/staff/patients", title: "Patients", icon: Users, permission: "patients:read" },
+                  { href: "/staff/appointments", title: "Appointments", icon: CalendarDays, permission: "appointments:read" },
+                  { href: "/staff/doctor", title: "Doctor", icon: Stethoscope, permission: "clinical:read" },
+                  { href: "/staff/pharmacy", title: "Pharmacy", icon: Pill, permission: "pharmacy:worklist:read" },
+                  { href: "/staff/inventory", title: "Inventory", icon: Boxes, permission: "inventory:read" },
+                  { href: "/staff/laboratory", title: "Laboratory", icon: FlaskConical, permission: "laboratory:worklist:read" },
+                  { href: "/staff/billing", title: "Billing", icon: Receipt, permission: "billing:read" },
+                  { href: "/staff/admin", title: "Admin", icon: ChartColumn, permission: "admin:overview:read" },
+                ].map(({href, title, icon: Icon, permission}) => {
+                  if (permission && !hasPermission(permission)) return null;
+                  const current = pathname === href || (href !== "/staff" && pathname.startsWith(href + "/"));
+                  return <Link key={href} href={href} aria-current={current ? "page" : undefined}>
+                    <Icon aria-hidden="true" size={16} />{title}
+                  </Link>;
+                })}
               </nav>
               <div key={hospitalId}>{children}</div>
             </>

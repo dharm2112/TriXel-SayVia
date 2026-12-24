@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Manrope } from "next/font/google";
 import "./globals.css";
+import "./care.css";
+import "./workspaces.css";
 
 const manrope = Manrope({
   subsets: ["latin"],

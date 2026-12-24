@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useEffect, useState } from "react";
 import Link from "next/link";
+import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
 import {
   AlertTriangle,
   Boxes,
@@ -844,6 +845,13 @@ function InventoryWorkspaceInner() {
           </section>
         </div>
       )}
+      <SayviaCopilotPanel
+        roleContext="inventory"
+        hospitalId={hospitalId}
+        compact
+        title="SAYVIA Inventory Copilot"
+        subtitle="Query low-stock medicines, expiring batches, and storage locations"
+      />
     </div>
   );
 }

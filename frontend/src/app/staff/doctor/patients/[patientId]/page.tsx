@@ -5,6 +5,7 @@ import Link from "next/link";
 import { FileText, History } from "lucide-react";
 
 import { StaffWorkspace, StaffWorkspaceContext } from "@/app/staff/staff-workspace";
+import { DiagnosticsOrderPanel } from "@/components/doctor/DiagnosticsOrderPanel";
 import { fetchPatientMedicalFile, type PatientMedicalFile } from "@/lib/doctor-api";
 
 function DoctorPatientFileInner({ patientId }: { patientId: string }) {
@@ -152,6 +153,8 @@ function DoctorPatientFileInner({ patientId }: { patientId: string }) {
               </ul>
             )}
           </section>
+
+          <DiagnosticsOrderPanel hospitalId={workspace.hospitalId} patientId={patientId} />
         </div>
       )}
     </div>

@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
 import {
   Activity,
   CalendarClock,
@@ -455,6 +456,13 @@ function DoctorDashboardInner() {
           )}
         </>
       )}
+      <SayviaCopilotPanel
+        roleContext="doctor"
+        hospitalId={hospitalId}
+        compact
+        title="SAYVIA Clinical Copilot"
+        subtitle="Query released lab reports and doctor availability"
+      />
     </div>
   );
 }

@@ -250,3 +250,126 @@ export async function synthesizeVoiceAudio(params: {
 
   return await response.blob();
 }
+
+export type CopilotRoleContext =
+  | "public"
+  | "patient"
+  | "receptionist"
+  | "doctor"
+  | "pharmacist"
+  | "inventory"
+  | "laboratory"
+  | "billing"
+  | "admin";
+
+export interface CopilotDecision {
+  intent: string;
+  domain: string;
+  language: VoiceLanguage;
+  entities: Record<string, string | null>;
+  missing_fields: string[];
+  clarification_required: boolean;
+  requires_authentication: boolean;
+  requires_confirmation: boolean;
+  response_type: string;
+}
+
+export interface CopilotCard {
+  card_type: string;
+  [key: string]: unknown;
+}
+
+export interface CopilotTurnResponse {
+  decision: CopilotDecision;
+  response_text: string;
+  cards: CopilotCard[];
+  copilot_context: Record<string, unknown>;
+  updated_booking_state?: Record<string, unknown> | null;
+  latency_ms?: number;
+}
+
+export interface VoiceCapabilityLanguage {
+  code: VoiceLanguage;
+  label: string;
+  native_label: string;
+  voices: string[];
+  default_voice: string;
+}
+
+export interface VoiceCapabilities {
+  languages: VoiceCapabilityLanguage[];
+  speech_speed: { min: number; max: number; step: number; default: number };
+  features: {
+    noise_reduction: boolean;
+    unified_copilot: boolean;
+    barge_in_interruption: boolean;
+    speech_provider: string;
+  };
+}
+
+export async function fetchVoiceCapabilities(): Promise<VoiceCapabilities | null> {
+  try {
+    const response = await fetchWithTimeout(
+      `${API_BASE_URL}/api/v1/voice/capabilities`,
+      { method: "GET", cache: "no-store" },
+      DEFAULT_FETCH_TIMEOUT_MS,
+    );
+    if (!response.ok) return null;
+    return (await response.json()) as VoiceCapabilities;
+  } catch {
+    return null;
+  }
+}
+
+export async function sendCopilotTurn(params: {
+  transcript: string;
+  language: VoiceLanguage;
+  roleContext: CopilotRoleContext;
+  hospitalId?: string | null;
+  trackingSessionToken?: string | null;
+  copilotContext?: Record<string, unknown> | null;
+  signal?: AbortSignal;
+}): Promise<CopilotTurnResponse> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (params.hospitalId) {
+    headers["X-Hospital-ID"] = params.hospitalId;
+  }
+  if (params.trackingSessionToken) {
+    headers["X-Tracking-Session"] = params.trackingSessionToken;
+  }
+
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      `${API_BASE_URL}/api/v1/voice/copilot`,
+      {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({
+          transcript: params.transcript,
+          language: params.language,
+          role_context: params.roleContext,
+          copilot_context: params.copilotContext ?? null,
+        }),
+        signal: params.signal,
+      },
+      DEFAULT_FETCH_TIMEOUT_MS,
+    );
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    throw new VoiceApiError(503, "SAYVIA AI Copilot is temporarily unavailable.");
+  }
+
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    throw new VoiceApiError(
+      response.status,
+      extractDetailMessage(body, "Unable to process copilot request."),
+    );
+  }
+
+  return (await response.json()) as CopilotTurnResponse;
+}

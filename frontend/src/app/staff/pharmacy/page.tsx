@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Pill, QrCode, RefreshCw, Search, VideoOff } from "lucide-react";
 
 import { StaffWorkspace, StaffWorkspaceContext } from "@/app/staff/staff-workspace";
+import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
 import {
   fetchPharmacyDashboard,
   scanPharmacyQr,
@@ -374,6 +375,13 @@ function PharmacyDashboardInner() {
           </form>
         </div>
       )}
+      <SayviaCopilotPanel
+        roleContext="pharmacist"
+        hospitalId={hospitalId}
+        compact
+        title="SAYVIA Pharmacy Copilot"
+        subtitle="Check active pending and preparing prescription orders"
+      />
     </div>
   );
 }

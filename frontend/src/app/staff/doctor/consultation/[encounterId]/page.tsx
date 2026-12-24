@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { DoctorDictationPanel } from "@/components/doctor/DoctorDictationPanel";
+import { DiagnosticsOrderPanel } from "@/components/doctor/DiagnosticsOrderPanel";
 import { PrescriptionBuilder } from "@/components/doctor/PrescriptionBuilder";
 import { StaffWorkspace, StaffWorkspaceContext } from "@/app/staff/staff-workspace";
 import {
@@ -568,6 +569,15 @@ function ConsultationWorkspaceInner({ encounterId }: { encounterId: string }) {
             encounterId={encounterId}
             refreshSignal={rxRefreshSignal}
           />
+          {p?.patient_id && (
+            <DiagnosticsOrderPanel
+              hospitalId={workspace.hospitalId}
+              patientId={p.patient_id}
+              appointmentId={encounter?.appointment_id ?? null}
+              encounterId={encounterId}
+              doctorId={encounter?.doctor_id ?? null}
+            />
+          )}
         </section>
       </div>
 

@@ -22,6 +22,7 @@ import {
 } from "@/lib/directory";
 import { TRANSLATIONS } from "@/lib/i18n";
 import { type VoiceLanguage } from "@/lib/voice";
+import { FloorGuide3D } from "@/components/kiosk/floor-guide-3d";
 
 interface NavigationMapViewProps {
   locations: Location[];
@@ -652,6 +653,19 @@ export function NavigationMapView({
           </div>
         </div>
       </div>
+
+      <FloorGuide3D
+        floors={Array.from(
+          locations.reduce((acc, loc) => {
+            const key = loc.floor_name || "Main Level";
+            const list = acc.get(key) ?? [];
+            list.push({ name: loc.name, kind: loc.kind });
+            acc.set(key, list);
+            return acc;
+          }, new Map<string, Array<{ name: string; kind?: string }>>()),
+        ).map(([floorName, rooms]) => ({ floorName, rooms }))}
+        destinationLabel={initialDestinationName}
+      />
     </section>
   );
 }

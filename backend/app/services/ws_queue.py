@@ -220,6 +220,13 @@ PATIENT_BILLING_EVENTS = frozenset({
     "billing.balance_updated",
 })
 
+PATIENT_LAB_EVENTS = frozenset({
+    "laboratory.order_created",
+    "laboratory.order_updated",
+    "laboratory.report_released",
+    "laboratory.report_amended",
+})
+
 
 def _is_event_allowed_for_subscriber(
     sub: _Subscriber,
@@ -235,17 +242,20 @@ def _is_event_allowed_for_subscriber(
         if (
             event_name in {"tracking.updated", "pharmacy.ready", "pharmacy.dispensed", "pharmacy.partially_dispensed"}
             or event_name in PATIENT_BILLING_EVENTS
+            or event_name in PATIENT_LAB_EVENTS
         ):
             return sub.appointment_id is not None and appointment_id is not None and sub.appointment_id == appointment_id
         return False
     if sub.audience == "doctor":
-        return event_name == "queue.updated" or event_name.startswith(("clinical.", "prescription.", "pharmacy."))
+        return event_name == "queue.updated" or event_name.startswith(("clinical.", "prescription.", "pharmacy.", "laboratory."))
     if sub.audience == "receptionist":
         return (
             event_name == "queue.updated"
             or event_name.startswith(("appointment.", "tracking."))
             or event_name in {"billing.charge_created", "billing.invoice_issued", "billing.payment_confirmed", "billing.balance_updated"}
         )
+    if sub.audience in {"laboratory_staff", "laboratory_reviewer", "laboratory_manager"}:
+        return event_name == "queue.updated" or event_name.startswith("laboratory.")
     if sub.audience == "pharmacist":
         return (
             event_name == "queue.updated"
@@ -256,9 +266,11 @@ def _is_event_allowed_for_subscriber(
     if sub.audience == "inventory_manager":
         return event_name.startswith(("inventory.", "pharmacy."))
     if sub.audience in {"cashier", "billing_manager", "accountant"}:
-        return event_name == "queue.updated" or event_name.startswith("billing.")
-    if sub.audience == "hospital_admin":
-        return event_name == "queue.updated" or event_name.startswith(("inventory.", "pharmacy.", "appointment.", "prescription.", "billing."))
+        return event_name == "queue.updated" or event_name.startswith("billing.") or event_name == "laboratory.billing_updated"
+    if sub.audience in {"hospital_admin", "hospital_owner", "read_only_analyst"}:
+        return event_name == "queue.updated" or event_name.startswith(("inventory.", "pharmacy.", "appointment.", "prescription.", "billing.", "laboratory.", "admin."))
+    if sub.audience in {"operations_manager", "department_head", "hr_manager", "auditor"}:
+        return event_name == "queue.updated" or event_name.startswith(("inventory.", "pharmacy.", "appointment.", "laboratory.", "admin."))
     return False
 
 

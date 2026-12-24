@@ -111,7 +111,7 @@ export function StaffShell() {
   // If not logged in
   if (!identity) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 px-4 text-slate-100">
+      <div className="sv-signin min-h-screen flex flex-col items-center justify-center bg-slate-950 px-4 text-slate-100">
         <div className="w-full max-w-md p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center p-1 shadow-xs">
@@ -211,7 +211,7 @@ export function StaffShell() {
   const userRole = (dashboard?.role || identity.memberships[0]?.role || "staff").replace(/_/g, " ").toUpperCase();
 
   return (
-    <div className="min-h-screen flex bg-slate-100 text-slate-800 font-sans">
+    <div className="sv-hub min-h-screen flex bg-slate-100 text-slate-800 font-sans">
       {/* Mobile Sidebar Overlay */}
       {sidebarOpen && (
         <div
@@ -273,6 +273,15 @@ export function StaffShell() {
                 </button>
               );
             })}
+            {hasPermission("admin:overview:read") && (
+              <Link
+                href="/staff/admin"
+                className="vc-pressable w-full flex items-center gap-3 px-4 py-3 rounded-[12px] text-sm font-bold text-teal-300 hover:text-white hover:bg-slate-900"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Admin Console</span>
+              </Link>
+            )}
           </nav>
         </div>
 
@@ -314,6 +323,16 @@ export function StaffShell() {
                 className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-bold text-sky-300 hover:text-white hover:bg-slate-900 transition-colors"
               >
                 <span>Open Pharmacy Portal →</span>
+              </Link>
+            )}
+            {hasPermission("laboratory:worklist:read") && (
+              <Link href="/staff/laboratory" className="flex items-center justify-center min-h-11 rounded-xl text-xs font-bold text-cyan-200 hover:text-white hover:bg-slate-900">
+                Open Laboratory →
+              </Link>
+            )}
+            {hasPermission("billing:read") && (
+              <Link href="/staff/billing" className="flex items-center justify-center min-h-11 rounded-xl text-xs font-bold text-cyan-200 hover:text-white hover:bg-slate-900">
+                Open Billing →
               </Link>
             )}
             {hasPermission("inventory:read") && (

@@ -216,14 +216,20 @@ async function main() {
     const appointmentId = bMeta.last_appointment_id;
     const tokenNumber = bMeta.last_token_number;
     const trackingRef = bMeta.tracking_reference || "";
-    const trackingUrl = bMeta.tracking_url || "";
-    assert(appointmentId && tokenNumber, `Expected last_appointment_id & last_token_number, got ${JSON.stringify(bMeta)}`);
+    const trackingSecret = bMeta.tracking_secret || "";
+    assert(appointmentId && tokenNumber && trackingRef && trackingSecret, `Expected appointmentId, tokenNumber, trackingRef & trackingSecret, got ${JSON.stringify(bMeta)}`);
     await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "03-kiosk-booking-confirmed.png"), fullPage: true });
 
-    if (trackingUrl) {
-      await patPage.goto(trackingUrl.startsWith("http") ? trackingUrl : `${FRONTEND_URL}${trackingUrl}`, { waitUntil: "networkidle" });
-      await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "04-patient-tracking-initial.png"), fullPage: true });
+    // Open Patient Tracker and verify using tracking_reference + tracking_secret (never in URL!)
+    await patPage.goto(`${FRONTEND_URL}/track`, { waitUntil: "networkidle" });
+    const trackRefInput = patPage.locator('input[placeholder="SV-2026-K7M9Q2"]');
+    if (await trackRefInput.count()) {
+      await trackRefInput.fill(trackingRef);
+      await patPage.fill('input[placeholder="••••••••••••••••"]', trackingSecret);
+      await patPage.click('form button[type="submit"]');
     }
+    await patPage.waitForSelector(`text=${trackingRef}`, { timeout: 15000 });
+    await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "04-patient-tracking-initial.png"), fullPage: true });
 
     // 4. Verify patient & check in
     const recCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -437,14 +443,23 @@ async function main() {
     await cashPage.screenshot({ path: path.join(ARTIFACTS_DIR, "12-mobile-billing-dashboard.png"), fullPage: true });
     await cashCtx.close();
 
-    // 8. Patient Tracking Billing & Mobile View Verification
-    if (trackingUrl) {
-      await patPage.reload({ waitUntil: "networkidle" });
-      await patPage.waitForSelector("text=Hospital Billing & Invoices", { timeout: 10000 });
-      await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "13-patient-tracking-billing.png"), fullPage: true });
-      await patPage.setViewportSize({ width: 390, height: 844 });
-      await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "14-mobile-patient-tracking-billing.png"), fullPage: true });
-    }
+    // 8. Patient Tracking Billing & Mobile View Verification (mandatory, never skipped!)
+    await patPage.reload({ waitUntil: "networkidle" });
+    await patPage.waitForSelector("text=Hospital Billing & Invoices", { timeout: 15000 });
+    await patPage.waitForSelector("text=Payments & Receipts", { timeout: 10000 });
+    await patPage.waitForSelector("text=50.00", { timeout: 10000 });
+    const receiptHref = await patPage.locator('a:has-text("Receipt PDF")').first().getAttribute("href");
+    assert(receiptHref && receiptHref.includes("/api/v1/billing/patient/payments/"), `Expected patient Receipt PDF link, got ${receiptHref}`);
+    const patPdfCheck = await patPage.evaluate(async (href) => {
+      const r = await fetch(href);
+      return { status: r.status, head: (await r.text()).slice(0, 5) };
+    }, receiptHref);
+    assert(patPdfCheck.status === 200 && patPdfCheck.head === "%PDF-", `Patient Receipt PDF failed: ${JSON.stringify(patPdfCheck)}`);
+    await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "13-patient-tracking-billing.png"), fullPage: true });
+    await patPage.setViewportSize({ width: 390, height: 844 });
+    await patPage.screenshot({ path: path.join(ARTIFACTS_DIR, "14-mobile-patient-tracking-billing.png"), fullPage: true });
+    await patPage.reload({ waitUntil: "networkidle" });
+    await patPage.waitForSelector("text=Hospital Billing & Invoices", { timeout: 10000 });
     await patCtx.close();
 
     console.log(`Phase 7.5 genuine E2E journey passed (trackingRef=${trackingRef || "N/A"}).`);

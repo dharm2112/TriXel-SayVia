@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useState } from "react";
+import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
 import {
   CheckCircle2,
   CreditCard,
@@ -845,6 +846,13 @@ function BillingWorkspaceInner() {
           </section>
         </div>
       )}
+      <SayviaCopilotPanel
+        roleContext="billing"
+        hospitalId={hospitalId}
+        compact
+        title="SAYVIA Billing Copilot"
+        subtitle="Query collections, outstanding invoices, and pending refunds"
+      />
     </div>
   );
 }

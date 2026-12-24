@@ -6,12 +6,9 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
   ArrowRight,
-  Building2,
   CalendarCheck,
   Clock,
   Compass,
-  Globe2,
-  HeartHandshake,
   ListOrdered,
   MapPin,
   Menu,
@@ -19,11 +16,10 @@ import {
   Phone,
   ShieldCheck,
   Sparkles,
-  Stethoscope,
   X,
 } from "lucide-react";
 import { SayViaLogo } from "@/components/ui/sayvia-logo";
-import { DoctorHeroMedia } from "@/components/landing/doctor-hero-media";
+import { CareHero } from "./care-hero";
 import { type Department, type Doctor } from "@/lib/directory";
 import { type HospitalInfo } from "@/lib/hospital-info";
 import { isReducedMotion } from "@/lib/motion";
@@ -82,7 +78,7 @@ export function SayViaLanding({
             duration: 0.85,
             clearProps: "transform,opacity",
           },
-          "-=0.48",
+          0.04,
         )
         .from(
           ".hero-float-card",
@@ -93,7 +89,7 @@ export function SayViaLanding({
             stagger: 0.07,
             clearProps: "transform,opacity",
           },
-          "-=0.45",
+          0.24,
         );
 
       // Scroll-triggered section reveals
@@ -151,7 +147,7 @@ export function SayViaLanding({
         "Browse available specialists, select open consultation slots, and receive a live queue token in moments.",
       meta: `${doctors.length} specialist doctors`,
       icon: CalendarCheck,
-      href: "/kiosk",
+      href: "/kiosk?view=booking",
       cta: "Book Appointment",
       accent: "bg-[#ECFDF5] text-[#047857]",
     },
@@ -159,9 +155,9 @@ export function SayViaLanding({
       title: "Live Queue & Token Tracking",
       description:
         "Follow real-time consultation queue progress and token status without crowding reception desks.",
-      meta: "Live WebSocket updates",
+      meta: "Live updates",
       icon: ListOrdered,
-      href: "/kiosk",
+      href: "/kiosk?view=queue",
       cta: "Check Queue Status",
       accent: "bg-[#F5EDE9] text-[#A65F49]",
     },
@@ -171,7 +167,7 @@ export function SayViaLanding({
         "Locate departments, consultation rooms, and accessible routes across the hospital campus.",
       meta: `${departments.length} departments`,
       icon: Compass,
-      href: "/kiosk",
+      href: "/kiosk?view=navigation",
       cta: "Find a Location",
       accent: "bg-[#EFF2F5] text-[#0B0706]",
     },
@@ -205,7 +201,7 @@ export function SayViaLanding({
   ];
 
   return (
-    <div ref={rootRef} className="min-h-screen kiosk-grid-bg text-[#0B0706] antialiased">
+    <div ref={rootRef} className="sv-landing min-h-screen kiosk-grid-bg text-[#0B0706] antialiased">
       {/* SECTION 0 — STICKY EDITORIAL NAVIGATION */}
       <header
         className={`sticky top-0 z-50 transition-all duration-300 ${
@@ -281,7 +277,7 @@ export function SayViaLanding({
               href="/kiosk"
               className="vc-pressable px-4 py-2 rounded-full text-xs font-semibold text-white bg-[#2A6ACA] hover:bg-[#2157A8] shadow-[0_8px_20px_-6px_rgba(42,106,202,0.5)] transition-colors"
             >
-              Explore SayVia
+              Patient kiosk
             </Link>
           </div>
 
@@ -325,162 +321,14 @@ export function SayViaLanding({
                 onClick={() => setMobileMenuOpen(false)}
                 className="w-full text-center py-2.5 rounded-full bg-[#2A6ACA] text-white text-xs font-semibold"
               >
-                Explore SayVia
+                Patient kiosk
               </Link>
             </div>
           </div>
         )}
       </header>
 
-      {/* SECTION 1 — HERO (MEDORA-INSPIRED ASYMMETRIC TWO-COLUMN COMPOSITION) */}
-      <section
-        id="home"
-        className="relative overflow-hidden kiosk-grid-bg py-6 sm:py-8 lg:py-10 lg:min-h-[calc(100vh-4rem)] flex items-center"
-      >
-        <div
-          className="pointer-events-none absolute -top-24 -left-24 h-96 w-96 rounded-full bg-[#2A6ACA]/[0.05] blur-3xl"
-          aria-hidden="true"
-        />
-
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-            {/* Left Column: Editorial Typography & Trust Anchor */}
-            <div className="lg:col-span-6 flex flex-col justify-between space-y-8">
-              <div className="space-y-5">
-                <p className="hero-stagger inline-flex items-center gap-2 text-xs font-semibold tracking-[0.12em] uppercase text-[#2A6ACA]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#2A6ACA]" aria-hidden="true" />
-                  YOUR VOICE. YOUR WAY TO CARE.
-                </p>
-
-                <h1 className="hero-stagger font-[family-name:var(--font-display)] text-[2.5rem] sm:text-[3.35rem] lg:text-[3.75rem] font-semibold tracking-[-0.03em] leading-[1.06] text-[#0B0706]">
-                  Healthcare that listens.
-                  <br />
-                  Care that understands.
-                </h1>
-
-                <p className="hero-stagger text-base sm:text-lg text-[#475569] leading-relaxed max-w-xl">
-                  Experience a more connected healthcare journey with SayVia—combining
-                  accessible hospital services, seamless communication, and patient-focused
-                  assistance.
-                </p>
-
-                <div className="hero-stagger flex flex-wrap items-center gap-3.5 pt-1">
-                  <Link
-                    href="/kiosk"
-                    className="vc-pressable inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-[#0B0706] hover:bg-[#1E293B] text-white text-sm font-semibold shadow-[0_14px_30px_-10px_rgba(11,7,6,0.35)] transition-colors"
-                  >
-                    <span>Explore SayVia</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection("services")}
-                    className="vc-pressable inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white hover:bg-[#EFF2F5] text-[#0B0706] border border-[#AAB8C8] text-sm font-semibold transition-colors"
-                  >
-                    <span>Discover Our Services</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Bottom-Left Trust Strip (Overlapping Doctor Avatars + Qualitative Statement) */}
-              <div className="hero-stagger pt-4 border-t border-[#DCE3EC] flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="flex -space-x-3" aria-hidden="true">
-                    <img
-                      src="/images/avatar-1.jpg"
-                      alt=""
-                      className="h-10 w-10 rounded-full object-cover ring-2 ring-white shadow-xs"
-                    />
-                    <img
-                      src="/images/avatar-2.jpg"
-                      alt=""
-                      className="h-10 w-10 rounded-full object-cover ring-2 ring-white shadow-xs"
-                    />
-                    <img
-                      src="/images/avatar-3.jpg"
-                      alt=""
-                      className="h-10 w-10 rounded-full object-cover ring-2 ring-white shadow-xs"
-                    />
-                  </div>
-                  <p className="text-xs sm:text-sm font-medium text-[#334155] max-w-[230px] leading-snug">
-                    Connected care guided by dedicated clinical teams
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => scrollToSection("about")}
-                  className="hidden sm:inline-flex items-center gap-2.5 text-xs font-semibold text-[#0B0706] hover:text-[#2A6ACA] transition-colors group"
-                >
-                  <span className="text-right leading-tight">
-                    Inside Our
-                    <br />
-                    Hospital
-                  </span>
-                  <img
-                    src="/images/hospital-editorial.jpg"
-                    alt="Modern SayVia hospital reception"
-                    className="h-11 w-11 rounded-full object-cover ring-2 ring-white shadow-sm group-hover:scale-105 transition-transform"
-                  />
-                </button>
-              </div>
-            </div>
-
-            {/* Right Column: Doctor Visual + Layered Clinical Interface */}
-            <div className="lg:col-span-6 lg:pl-4">
-              <DoctorHeroMedia />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2 — TRUST & CREDIBILITY */}
-      <section className="reveal-section py-12 sm:py-16 bg-white border-y border-[#DCE3EC]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="reveal-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
-            {[
-              {
-                icon: HeartHandshake,
-                title: "Patient-Centric Approach",
-                text: "Designed around clarity and comfort for patients, families, and caregivers.",
-              },
-              {
-                icon: Globe2,
-                title: "Voice-First Accessibility",
-                text: "Natural assistance across English, हिन्दी, and ગુજરાતી with clear visual guidance.",
-              },
-              {
-                icon: Stethoscope,
-                title: "Dedicated Medical Support",
-                text: "Direct access to verified department schedules, specialist availability, and help.",
-              },
-              {
-                icon: Building2,
-                title: "Connected Hospital Services",
-                text: "Unified appointments, live queue tokens, and campus wayfinding in one place.",
-              },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.title}
-                  className="reveal-card flex items-start gap-3.5 p-4 rounded-2xl bg-[#EFF2F5]/60 border border-[#DCE3EC]/80"
-                >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#2A6ACA] border border-[#DCE3EC] shadow-2xs">
-                    <Icon className="w-5 h-5" aria-hidden="true" />
-                  </span>
-                  <div>
-                    <h2 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#0B0706]">
-                      {item.title}
-                    </h2>
-                    <p className="mt-1 text-xs text-[#5C6B7F] leading-relaxed">{item.text}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      <CareHero />
 
       {/* SECTION 3 — ABOUT SAYVIA */}
       <section id="about" className="reveal-section py-20 lg:py-28 kiosk-grid-bg">
@@ -803,17 +651,17 @@ export function SayViaLanding({
                   </Link>
                 </li>
                 <li>
-                  <Link href="/kiosk" className="hover:text-white">
+                  <Link href="/kiosk?view=booking" className="hover:text-white">
                     Book Appointment
                   </Link>
                 </li>
                 <li>
-                  <Link href="/kiosk" className="hover:text-white">
+                  <Link href="/kiosk?view=queue" className="hover:text-white">
                     Live Queue Status
                   </Link>
                 </li>
                 <li>
-                  <Link href="/kiosk" className="hover:text-white">
+                  <Link href="/kiosk?view=navigation" className="hover:text-white">
                     Hospital Navigation
                   </Link>
                 </li>

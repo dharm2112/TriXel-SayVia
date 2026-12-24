@@ -10,6 +10,7 @@ import {
   type ClinicalExtractionResult,
 } from "@/lib/doctor-api";
 import { convertRecordingToWav } from "@/lib/voice";
+import { DictationDiffEditor } from "@/components/doctor/dictation-diff-editor";
 
 interface DoctorDictationPanelProps {
   hospitalId: string;
@@ -44,7 +45,9 @@ export function DoctorDictationPanel({
   const [durationSec, setDurationSec] = useState(0);
   const [level, setLevel] = useState(0);
   const [dictationId, setDictationId] = useState<string | null>(null);
+  const [originalTranscript, setOriginalTranscript] = useState("");
   const [transcript, setTranscript] = useState("");
+  const [clinicianReviewed, setClinicianReviewed] = useState(false);
   const [extraction, setExtraction] = useState<ClinicalExtractionResult | null>(null);
   const [selectedFields, setSelectedFields] = useState<Record<string, boolean>>({});
   const [busyExtract, setBusyExtract] = useState(false);
@@ -125,7 +128,9 @@ export function DoctorDictationPanel({
           const wavBlob = await convertRecordingToWav(rawBlob);
           const res = await transcribeDoctorDictation(hospitalId, encounterId, wavBlob, locale);
           setDictationId(res.dictation_id);
+          setOriginalTranscript(res.confirmed_transcript);
           setTranscript(res.confirmed_transcript);
+          setClinicianReviewed(false);
           setStatusMessage(`Transcribed in ${res.processing_ms} ms. Review and edit before extracting.`);
           setMicStatus("idle");
         } catch (err) {
@@ -326,6 +331,19 @@ export function DoctorDictationPanel({
         <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
           {statusMessage}
         </div>
+      )}
+
+      {originalTranscript && (
+        <DictationDiffEditor
+          originalTranscript={originalTranscript}
+          editedDraft={transcript}
+          onChangeDraft={(val) => {
+            setTranscript(val);
+            setClinicianReviewed(false);
+          }}
+          reviewStatus={clinicianReviewed ? "reviewed" : "draft"}
+          onMarkReviewed={() => setClinicianReviewed(true)}
+        />
       )}
 
       <div className="space-y-2">

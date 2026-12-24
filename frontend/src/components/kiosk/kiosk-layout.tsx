@@ -19,6 +19,7 @@ import { type VoiceLanguage } from "@/lib/voice";
 export type KioskScreen = "home" | "doctors" | "booking" | "navigation" | "faqs" | "queue";
 
 interface KioskLayoutProps {
+  initialScreen?: KioskScreen;
   hospital: HospitalInfo;
   departments: Department[];
   doctors: Doctor[];
@@ -26,13 +27,14 @@ interface KioskLayoutProps {
 }
 
 export function KioskLayout({
+  initialScreen = "home",
   hospital,
   departments,
   doctors,
   locations,
 }: KioskLayoutProps) {
   const [language, setLanguage] = useState<VoiceLanguage>("en-IN");
-  const [currentScreen, setCurrentScreen] = useState<KioskScreen>("home");
+  const [currentScreen, setCurrentScreen] = useState<KioskScreen>(initialScreen);
   const [selectedDoctorForBooking, setSelectedDoctorForBooking] = useState<Doctor | null>(null);
   const [initialMapDestination, setInitialMapDestination] = useState<string | undefined>(undefined);
 
@@ -40,7 +42,7 @@ export function KioskLayout({
     setCurrentScreen((prev) => {
       if (prev === nextScreen) return prev;
       if (typeof window !== "undefined") {
-        window.history.pushState({ kioskScreen: nextScreen }, "", window.location.pathname + window.location.search);
+        window.history.pushState({ kioskScreen: nextScreen }, "", nextScreen === "home" ? "/kiosk" : "/kiosk?view=" + nextScreen);
       }
       return nextScreen;
     });
@@ -49,7 +51,7 @@ export function KioskLayout({
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!window.history.state || !("kioskScreen" in window.history.state)) {
-      window.history.replaceState({ kioskScreen: "home" }, "");
+      window.history.replaceState({ kioskScreen: initialScreen }, "");
     }
     const onPopState = (event: PopStateEvent) => {
       const targetScreen = (event.state as { kioskScreen?: KioskScreen } | null)?.kioskScreen;
@@ -65,7 +67,7 @@ export function KioskLayout({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [initialScreen]);
 
   // Modals
   const [isEmergencyOpen, setIsEmergencyOpen] = useState(false);
@@ -115,6 +117,7 @@ export function KioskLayout({
 
   const handleInactivityTimeout = () => {
     setIsInactivityOpen(false);
+    window.history.replaceState({ kioskScreen: "home" }, "", "/kiosk");
     setCurrentScreen("home");
     setSelectedDoctorForBooking(null);
   };
@@ -131,6 +134,7 @@ export function KioskLayout({
 
   return (
     <div
+      data-kiosk={currentScreen}
       lang={language}
       className={`min-h-screen flex flex-col kiosk-grid-bg text-slate-800 font-sans selection:bg-teal-200 ${
         language !== "en-IN" ? "indic-text" : ""

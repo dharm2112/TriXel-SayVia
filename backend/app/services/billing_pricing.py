@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -17,6 +18,7 @@ from app.models import (
     BillingSequence,
     DispenseBatchAllocation,
     Doctor,
+    Hospital,
     HospitalBillingConfig,
     InventoryBatch,
     InventoryProduct,
@@ -72,8 +74,22 @@ def round_money(dec: Decimal) -> Decimal:
     return dec.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
+def get_hospital_business_date(
+    db: Session,
+    hospital_id: UUID,
+    now_utc: datetime | None = None,
+) -> date:
+    """Return the current calendar date in the hospital's configured timezone."""
+    hosp = db.get(Hospital, hospital_id)
+    tz_name = hosp.timezone if hosp and hosp.timezone else "Asia/Kolkata"
+    ref_utc = now_utc or datetime.now(timezone.utc)
+    if ref_utc.tzinfo is None:
+        ref_utc = ref_utc.replace(tzinfo=timezone.utc)
+    return ref_utc.astimezone(ZoneInfo(tz_name)).date()
+
+
 def next_billing_ref(db: Session, hospital_id: UUID, seq_key: str, prefix: str) -> str:
-    yr = datetime.now(timezone.utc).year
+    yr = get_hospital_business_date(db, hospital_id).year
     seq = db.scalar(
         select(BillingSequence)
         .where(BillingSequence.hospital_id == hospital_id, BillingSequence.seq_key == seq_key, BillingSequence.seq_year == yr)
@@ -169,13 +185,14 @@ def set_service_price(
     tax_rate: object = "0.00",
     effective_from: date | None = None,
     effective_to: date | None = None,
+    now_utc: datetime | None = None,
 ) -> ServicePrice:
     svc = db.scalar(select(ServiceCatalog).where(ServiceCatalog.hospital_id == hospital_id, ServiceCatalog.service_id == service_id))
     if svc is None:
         raise HTTPException(status_code=404, detail={"code": "SERVICE_NOT_FOUND", "message": "Service catalog item not found."})
     amt = parse_money(unit_price, field_name="unit_price", allow_zero=True)
     tx = parse_money(tax_rate, field_name="tax_rate", allow_zero=True)
-    eff_from = effective_from or date.today()
+    eff_from = effective_from or get_hospital_business_date(db, hospital_id, now_utc)
     if effective_to is not None and effective_to < eff_from:
         raise HTTPException(status_code=422, detail={"code": "INVALID_DATE_RANGE", "message": "effective_to cannot precede effective_from."})
 
@@ -232,8 +249,9 @@ def resolve_service_price(
     department_id: UUID | None = None,
     doctor_id: UUID | None = None,
     on_date: date | None = None,
+    now_utc: datetime | None = None,
 ) -> ServicePrice | None:
-    d = on_date or date.today()
+    d = on_date or get_hospital_business_date(db, hospital_id, now_utc)
     rows = db.scalars(
         select(ServicePrice)
         .where(
@@ -273,6 +291,7 @@ def set_medication_selling_price(
     tax_rate: object = "0.00",
     effective_from: date | None = None,
     effective_to: date | None = None,
+    now_utc: datetime | None = None,
 ) -> MedicationSellingPrice:
     prod = db.scalar(select(InventoryProduct).where(InventoryProduct.hospital_id == hospital_id, InventoryProduct.product_id == product_id))
     if prod is None:
@@ -282,7 +301,7 @@ def set_medication_selling_price(
     if mrp is not None and amt > mrp:
         raise HTTPException(status_code=422, detail={"code": "EXCEEDS_MRP_LIMIT", "message": f"Selling price ({amt}) exceeds MRP limit ({mrp})."})
     tx = parse_money(tax_rate, field_name="tax_rate", allow_zero=True)
-    eff_from = effective_from or date.today()
+    eff_from = effective_from or get_hospital_business_date(db, hospital_id, now_utc)
 
     prev_rows = db.scalars(
         select(MedicationSellingPrice).where(
@@ -335,8 +354,9 @@ def resolve_medication_selling_price(
     product_id: UUID,
     batch_id: UUID | None = None,
     on_date: date | None = None,
+    now_utc: datetime | None = None,
 ) -> MedicationSellingPrice | None:
-    d = on_date or date.today()
+    d = on_date or get_hospital_business_date(db, hospital_id, now_utc)
     rows = db.scalars(
         select(MedicationSellingPrice)
         .where(

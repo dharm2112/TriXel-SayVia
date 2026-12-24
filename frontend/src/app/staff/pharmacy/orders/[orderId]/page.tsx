@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, PackageCheck, ShieldCheck } from "lucide-react";
 
 import { StaffWorkspace, StaffWorkspaceContext } from "@/app/staff/staff-workspace";
+import { PharmacyComparisonCard } from "@/components/pharmacy/pharmacy-comparison-card";
 import {
   dispensePharmacyOrder,
   fetchPharmacyOrder,
@@ -481,6 +482,22 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
                           className="mt-0.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-mono"
                         />
                       </label>
+                      <div className="col-span-2 sm:col-span-5 pt-2">
+                        <PharmacyComparisonCard
+                          expected={{
+                            medicineName: it.medication_name,
+                            strength: `${it.strength ?? ""}${it.strength_unit ?? ""}`.trim() || undefined,
+                            quantity: `${it.remaining_quantity} ${it.quantity_unit}`,
+                          }}
+                          selected={{
+                            medicineName: it.medication_name,
+                            strength: `${it.strength ?? ""}${it.strength_unit ?? ""}`.trim() || undefined,
+                            form: it.inventory?.sku ? `SKU ${it.inventory.sku}` : undefined,
+                            quantity: supplyQtys[it.pharmacy_order_item_id] ?? "0",
+                            batchNumber: scannedBatchNumbers[it.pharmacy_order_item_id] || it.inventory?.suggested_batch_number || undefined,
+                          }}
+                        />
+                      </div>
                       <label className="col-span-1 block">
                         <span className="text-[11px] text-slate-500">Override Reason (auth only)</span>
                         <input

@@ -18,7 +18,9 @@ import { getApiBaseUrl } from "@/lib/api/client";
 
 export const dynamic = "force-dynamic";
 
-export default async function KioskPage() {
+export default async function KioskPage({ searchParams }: PageProps<"/kiosk">) {
+  const { view } = await searchParams;
+  const screen = (["doctors", "booking", "queue", "navigation", "faqs"] as const).find(key => key === view) ?? "home";
   const apiBaseUrl = getApiBaseUrl();
 
   let hospital: HospitalInfo = MOCK_HOSPITAL_INFO;
@@ -43,6 +45,8 @@ export default async function KioskPage() {
 
   return (
     <KioskLayout
+      key={screen}
+      initialScreen={screen}
       hospital={hospital}
       departments={departments}
       doctors={doctors}

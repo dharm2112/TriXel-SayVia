@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 
 import { connectQueueWebSocket } from "@/lib/queue-api";
+import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
+import { QueueTicket } from "@/components/tracking/queue-ticket";
 import {
   cancelViaTracking,
   clearTrackingSession,
@@ -39,6 +41,7 @@ import {
   type TrackingRescheduleSlot,
 } from "@/lib/tracking-api";
 import { fetchPatientTrackingBilling, type BillingInvoiceRecord } from "@/lib/billing-api";
+import { fetchPatientTrackingDiagnostics } from "@/lib/laboratory-api";
 import type { VoiceLanguage } from "@/lib/voice";
 
 const TRACKING_SESSION_KEY = "sayvia.trackingSessionToken";
@@ -245,6 +248,7 @@ function TrackPageInner() {
 
   const copy = TRACK_COPY[language];
   const [patientBilling, setPatientBilling] = useState<Awaited<ReturnType<typeof fetchPatientTrackingBilling>> | null>(null);
+  const [patientDiagnostics, setPatientDiagnostics] = useState<Awaited<ReturnType<typeof fetchPatientTrackingDiagnostics>> | null>(null);
 
   const loadTracking = useCallback(async (token: string) => {
     try {
@@ -533,7 +537,7 @@ function TrackPageInner() {
   };
 
   return (
-    <main className="min-h-screen bg-[#f8fafc] px-4 py-8 sm:py-12">
+    <main className="sv-track min-h-screen bg-[#f8fafc] px-4 py-8 sm:py-12">
       <div className="mx-auto max-w-xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link href="/" className="text-sm font-semibold text-[#0e5888] hover:underline">
@@ -680,6 +684,17 @@ function TrackPageInner() {
           </section>
         ) : (
           <div className="space-y-5">
+            {tracking.token_number && (
+              <QueueTicket
+                tokenNumber={tracking.token_number}
+                status={tracking.queue_status ?? tracking.appointment_status}
+                patientsAhead={tracking.queue_status === "scheduled" ? null : (tracking.patients_ahead ?? null)}
+                currentlyServing={tracking.current_serving_token}
+                doctorName={tracking.doctor_name}
+                departmentName={tracking.department_name}
+                connectionStatus={wsStatus === "connected" ? "connected" : wsStatus === "reconnecting" ? "reconnecting" : "disconnected"}
+              />
+            )}
             <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm text-center space-y-5">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="font-semibold text-[#0e5888]">{tracking.hospital_name}</span>
@@ -1098,6 +1113,68 @@ function TrackPageInner() {
                   </div>
                 )}
               </section>
+            )}
+
+            {sessionToken && (
+              <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">Diagnostics &amp; Laboratory Reports</h2>
+                    <p className="text-xs text-slate-500">Appointment-scoped diagnostic orders, status &amp; verified PDF reports</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void fetchPatientTrackingDiagnostics(sessionToken).then(setPatientDiagnostics).catch(() => {});
+                    }}
+                    className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Load My Reports
+                  </button>
+                </div>
+                {patientDiagnostics && (
+                  <div className="space-y-2 text-xs">
+                    {patientDiagnostics.orders.length === 0 ? (
+                      <div className="text-slate-500">No diagnostic orders for this appointment.</div>
+                    ) : (
+                      patientDiagnostics.orders.map((ord) => (
+                        <div key={ord.order_id} className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <strong className="font-mono text-[#0E5888]">{ord.order_reference}</strong>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase">{ord.status.replace("_", " ")}</span>
+                          </div>
+                          <div className="text-slate-600">{ord.services.map((s) => `${s.service_name} (${s.status})`).join(" · ")}</div>
+                          {ord.report && (
+                            <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-emerald-700 font-semibold">
+                                Verified Report {ord.report.report_reference} · v{ord.report.current_version} ({ord.report.status})
+                              </span>
+                              <a
+                                href={`/api/v1/laboratory/patient/reports/${ord.report.report_id}/pdf?tracking_session=${encodeURIComponent(sessionToken)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded-lg bg-[#0E5888] px-3 py-1.5 font-semibold text-white"
+                              >
+                                Download Report PDF
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {sessionToken && (
+              <SayviaCopilotPanel
+                roleContext="patient"
+                trackingSessionToken={sessionToken}
+                compact
+                title="SAYVIA Visit Assistant"
+                subtitle="Ask about your queue token, lab report, pharmacy order, or bill balance"
+              />
             )}
           </div>
         )}

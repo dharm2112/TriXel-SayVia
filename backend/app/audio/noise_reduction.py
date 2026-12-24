@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
+import noisereduce as nr
 import numpy as np
+from scipy.signal import butter, sosfiltfilt
+
+
+@lru_cache(maxsize=32)
+def _highpass_sos(sample_rate: int, cutoff_hz: int) -> np.ndarray:
+    nyquist = 0.5 * sample_rate
+    norm_cutoff = min(max(cutoff_hz / nyquist, 0.001), 0.95)
+    return butter(2, norm_cutoff, btype="highpass", output="sos")
 
 
 def remove_dc_offset(samples: np.ndarray) -> np.ndarray:
@@ -20,11 +31,7 @@ def apply_highpass_filter(
     """Apply a zero-phase 2nd-order Butterworth high-pass filter to attenuate hum/rumble/AC."""
     if samples.size < 16 or sample_rate <= 0:
         return samples
-    from scipy.signal import butter, sosfiltfilt
-
-    nyquist = 0.5 * sample_rate
-    norm_cutoff = min(max(cutoff_hz / nyquist, 0.001), 0.95)
-    sos = butter(2, norm_cutoff, btype="highpass", output="sos")
+    sos = _highpass_sos(sample_rate, cutoff_hz)
     return sosfiltfilt(sos, samples).astype(np.float32)
 
 
@@ -41,7 +48,6 @@ def suppress_background_noise(
     # If signal is near-zero everywhere, skip reduction to avoid NaN/divide-by-zero.
     if float(np.max(np.abs(samples))) < 1e-6:
         return samples
-    import noisereduce as nr
 
     reduced = nr.reduce_noise(
         y=samples,

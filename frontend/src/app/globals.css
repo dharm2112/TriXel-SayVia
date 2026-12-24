@@ -2,41 +2,60 @@
 
 @layer base {
   :root {
-    --font-sans: var(--font-body, "Inter"), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Gujarati", "Noto Sans Devanagari", sans-serif;
-    --font-heading: var(--font-display, "Manrope"), var(--font-body, "Inter"), sans-serif;
+    --font-sans: var(--font-body, "Inter"), var(--font-devanagari, "Noto Sans Devanagari"), var(--font-gujarati, "Noto Sans Gujarati"), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-heading: var(--font-display, "Manrope"), var(--font-body, "Inter"), var(--font-devanagari, "Noto Sans Devanagari"), var(--font-gujarati, "Noto Sans Gujarati"), sans-serif;
     --font-code: var(--font-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* SayVia Medora Foundation Tokens */
+    /* SayVia UI Lab & Design System Foundation Tokens */
     --sayvia-bg: #eff2f5;
+    --sayvia-surface: #ffffff;
+    --sayvia-surface-support: #f5f8fc;
+    --sayvia-navy: #09172d;
     --sayvia-blue: #2a6aca;
     --sayvia-blue-hover: #2157a8;
+    --sayvia-signal: #77efd7;
     --sayvia-blue-muted: #aab8c8;
     --sayvia-blue-secondary: #6f8fbf;
-    --sayvia-ink: #0b0706;
+    --sayvia-ink: #101e32;
     --sayvia-warm: #a65f49;
     --sayvia-warm-deep: #5a3f38;
 
     /* Surface & Brand Tokens */
     --bg-canvas: #eff2f5;
     --bg-surface: #ffffff;
-    --bg-surface-subtle: #e5ebf1;
-    --bg-voice-stage: #0b1628;
+    --bg-surface-subtle: #f5f8fc;
+    --bg-voice-stage: #09172d;
     --bg-voice-elevated: #13233d;
 
-    --text-primary: #0b0706;
+    --text-primary: #101e32;
     --text-secondary: #334155;
-    --text-muted: #5c6b7f;
+    --text-muted: #526175;
 
-    --color-teal-primary: #2a6aca;
-    --color-teal-hover: #2157a8;
-    --color-teal-dark: #0b1628;
+    --color-teal-primary: #2157a8;
+    --color-teal-hover: #1a468a;
+    --color-teal-dark: #09172d;
     --color-teal-light: #e8f0fc;
 
     --color-surface: #ffffff;
-    --color-surface-subtle: #eef2f1;
-    --color-border: #e2e8f0;
-    --color-border-strong: #cbd5e1;
+    --color-surface-subtle: #f5f8fc;
+    --color-border: #dce4ee;
+    --color-border-strong: #bfd0e2;
     --color-emergency: #dc2626;
+
+    /* Semantic Status Tokens */
+    --status-success: #0f766e;
+    --status-success-bg: #ecfdf5;
+    --status-warning: #b45309;
+    --status-warning-bg: #fffbeb;
+    --status-error: #b91c1c;
+    --status-error-bg: #fef2f2;
+    --status-clinical-critical: #991b1b;
+    --status-info: #1d4ed8;
+    --status-info-bg: #eff6ff;
+    --status-pending: #475569;
+    --status-completed: #047857;
+    --status-cancelled: #64748b;
+    --status-disabled: #94a3b8;
 
     /* Elevation & Radii */
     --radius-sm: 10px;

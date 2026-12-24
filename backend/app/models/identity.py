@@ -51,8 +51,11 @@ class HospitalMembership(Base):
     __table_args__ = (
         UniqueConstraint("hospital_id", "user_id", name="uq_hospital_memberships_hospital_user"),
         CheckConstraint(
-            "role IN ('hospital_admin', 'receptionist', 'doctor', "
-            "'laboratory_staff', 'pharmacist', 'inventory_manager', "
+            "role IN ('hospital_admin', 'hospital_owner', 'operations_manager', "
+            "'department_head', 'hr_manager', 'read_only_analyst', 'auditor', "
+            "'receptionist', 'doctor', "
+            "'laboratory_staff', 'laboratory_reviewer', 'laboratory_manager', "
+            "'pharmacist', 'inventory_manager', "
             "'cashier', 'billing_manager', 'accountant', 'emergency_staff')",
             name="ck_hospital_memberships_role",
         ),

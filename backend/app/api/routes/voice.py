@@ -1,7 +1,12 @@
 from collections.abc import AsyncIterator
+import hashlib
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -9,7 +14,11 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.ai.graph import run_voice_turn_graph
 from app.ai.providers import build_llm_provider
+from app.ai.unified_copilot import CopilotRoleContext, run_unified_copilot
 from app.audio.preprocessing import SilentAudioError, preprocess_wav_audio_async
+from app.auth.permissions import ROLE_PERMISSIONS, StaffRole
+from app.auth.sessions import SESSION_COOKIE_NAME
+from app.models import Appointment, Hospital, HospitalMembership, StaffSession, StaffUser
 from app.schemas import (
     AssistantLanguage,
     AssistantTurnRequest,
@@ -35,6 +44,7 @@ from app.services.speech import (
     SpeechRateLimitedError,
     SpeechServiceNotConfigured,
 )
+from app.services.tracking import resolve_active_tracking_session
 from app.services.voice_assistant import clear_conversation, is_emergency_text, respond_to_turn
 from app.services.voice_sessions import (
     IDLE_TTL,
@@ -392,3 +402,223 @@ async def _read_limited_body(chunks: AsyncIterator[bytes]) -> bytes:
                 detail={"code": "AUDIO_TOO_LARGE", "message": "The recording must be shorter."},
             )
     return bytes(content)
+
+
+class CopilotTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    transcript: str = Field(min_length=1, max_length=2000)
+    language: str = Field(default="en-IN", max_length=16)
+    role_context: CopilotRoleContext = "public"
+    session_id: UUID | None = None
+    copilot_context: dict[str, Any] | None = None
+
+
+def _resolve_optional_staff_identity(
+    request: Request,
+    db: Session,
+    *,
+    x_hospital_id: str | None,
+) -> tuple[UUID | None, UUID | None, frozenset[str]]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        return None, None, frozenset()
+    if not x_hospital_id:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "HOSPITAL_CONTEXT_REQUIRED", "message": "X-Hospital-ID header is required for staff copilot."},
+        )
+    try:
+        hospital_uuid = UUID(x_hospital_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "INVALID_HOSPITAL_ID", "message": "Invalid X-Hospital-ID header."},
+        ) from exc
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    session = db.scalar(
+        select(StaffSession).where(
+            StaffSession.token_hash == token_hash,
+            StaffSession.revoked_at.is_(None),
+            StaffSession.expires_at > datetime.now(timezone.utc),
+        )
+    )
+    if session is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "INVALID_SESSION", "message": "Staff session is invalid or expired."},
+        )
+    user = db.get(StaffUser, session.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "INVALID_SESSION", "message": "Staff session is invalid or expired."},
+        )
+    hospital = db.get(Hospital, hospital_uuid)
+    membership = db.scalar(
+        select(HospitalMembership).where(
+            HospitalMembership.user_id == user.user_id,
+            HospitalMembership.hospital_id == hospital_uuid,
+            HospitalMembership.is_active.is_(True),
+        )
+    )
+    if hospital is None or not hospital.is_active or membership is None:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "HOSPITAL_ACCESS_DENIED", "message": "Access is not permitted."},
+        )
+    try:
+        role = StaffRole(membership.role)
+        perms = ROLE_PERMISSIONS.get(role, frozenset())
+    except ValueError:
+        perms = frozenset()
+    return user.user_id, hospital_uuid, perms
+
+
+@router.get("/capabilities")
+def get_voice_capabilities(
+    response: Response,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "languages": [
+            {
+                "code": "en-IN",
+                "label": "English (India)",
+                "native_label": "English",
+                "voices": ["anushka", "abhilash"],
+                "default_voice": "anushka",
+            },
+            {
+                "code": "hi-IN",
+                "label": "Hindi (India)",
+                "native_label": "हिन्दी",
+                "voices": ["anushka", "abhilash"],
+                "default_voice": "anushka",
+            },
+            {
+                "code": "gu-IN",
+                "label": "Gujarati (India)",
+                "native_label": "ગુજરાતી",
+                "voices": ["anushka", "abhilash"],
+                "default_voice": "anushka",
+            },
+        ],
+        "speech_speed": {
+            "min": 0.75,
+            "max": 1.5,
+            "step": 0.05,
+            "default": 1.0,
+        },
+        "features": {
+            "noise_reduction": True,
+            "unified_copilot": True,
+            "barge_in_interruption": True,
+            "speech_provider": settings.speech_provider,
+        },
+    }
+
+
+@router.post("/copilot")
+async def unified_voice_copilot_turn(
+    body: CopilotTurnRequest,
+    http_request: Request,
+    response: Response,
+    x_hospital_id: str | None = Header(default=None, alias="X-Hospital-ID"),
+    x_tracking_session: str | None = Header(default=None, alias="X-Tracking-Session"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    llm: LLMProvider | None = Depends(get_llm_provider),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    _enforce_voice_rate_limit(http_request, "copilot")
+
+    staff_contexts = {
+        "receptionist",
+        "doctor",
+        "pharmacist",
+        "inventory",
+        "laboratory",
+        "billing",
+        "admin",
+    }
+
+    actor_user_id: UUID | None = None
+    resolved_hospital_id = settings.hospital_id
+    permissions: frozenset[str] = frozenset()
+    patient_id: UUID | None = None
+    appointment_id: UUID | None = None
+
+    if body.role_context in staff_contexts:
+        actor_user_id, staff_hospital_id, permissions = _resolve_optional_staff_identity(
+            http_request,
+            db,
+            x_hospital_id=x_hospital_id,
+        )
+        if actor_user_id is None or staff_hospital_id is None:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "AUTHENTICATION_REQUIRED", "message": "Staff sign-in is required for this copilot context."},
+            )
+        resolved_hospital_id = staff_hospital_id
+    elif body.role_context == "patient":
+        if not x_tracking_session:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "PATIENT_AUTH_REQUIRED", "message": "Tracking session required for private patient queries."},
+            )
+        t_session, _cred = resolve_active_tracking_session(
+            db,
+            hospital_id=resolved_hospital_id,
+            session_token=x_tracking_session,
+        )
+        appt = db.get(Appointment, t_session.appointment_id)
+        if appt is not None:
+            appointment_id = appt.appointment_id
+            patient_id = appt.patient_id
+
+    history: list[dict[str, str]] = []
+    booking_state: dict[str, Any] | None = None
+    if body.session_id is not None:
+        try:
+            session_record = get_active_voice_session(db, body.session_id)
+            if session_record is not None:
+                history = list(session_record.history or [])
+                booking_state = dict(session_record.booking_state or {})
+        except VoiceSessionExpiredOrInvalid:
+            history = []
+            booking_state = None
+
+    result = await run_unified_copilot(
+        db,
+        settings=settings,
+        hospital_id=resolved_hospital_id,
+        transcript=body.transcript,
+        language=body.language,
+        role_context=body.role_context,
+        permissions=permissions,
+        actor_user_id=actor_user_id,
+        patient_id=patient_id,
+        appointment_id=appointment_id,
+        history=history,
+        booking_state=booking_state,
+        copilot_context=body.copilot_context,
+        llm_provider=llm,
+    )
+
+    if body.session_id is not None:
+        try:
+            record_voice_exchange(
+                db,
+                session_id=body.session_id,
+                user_text=body.transcript,
+                assistant_text=str(result.get("response_text", "")),
+                booking_state=result.get("updated_booking_state"),  # type: ignore[arg-type]
+            )
+            db.commit()
+        except (VoiceSessionExpiredOrInvalid, VoiceSessionConsentRequired, SQLAlchemyError):
+            db.rollback()
+
+    return result

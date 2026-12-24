@@ -1,0 +1,11 @@
+﻿Financial Metric,Amount (INR),Range,Timezone
+Gross Invoiced,11000.00,today,Asia/Kolkata
+Approved Discounts & Credits,1000.00,today,Asia/Kolkata
+Net Invoiced,10000.00,today,Asia/Kolkata
+External Collections,7000.00,today,Asia/Kolkata
+Cash Collections,4000.00,today,Asia/Kolkata
+Digital Collections,3000.00,today,Asia/Kolkata
+Advance Applied,1000.00,today,Asia/Kolkata
+Confirmed Refunds,0.00,today,Asia/Kolkata
+Net Retained Collections,7000.00,today,Asia/Kolkata
+Outstanding Receivables,2000.00,today,Asia/Kolkata

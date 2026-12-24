@@ -1,0 +1,12 @@
+﻿Metric,Value,Range,Timezone
+Unique Patients,0,today,Asia/Kolkata
+New Patients,0,today,Asia/Kolkata
+Returning Patients,0,today,Asia/Kolkata
+Total Scheduled Appointments,0,today,Asia/Kolkata
+Completed Appointments,0,today,Asia/Kolkata
+Cancelled Appointments,0,today,Asia/Kolkata
+No-Show Appointments,0,today,Asia/Kolkata
+Waiting Appointments,0,today,Asia/Kolkata
+Completion Rate (%),N/A,today,Asia/Kolkata
+Average Wait (min),N/A,today,Asia/Kolkata
+Median Wait (min),N/A,today,Asia/Kolkata

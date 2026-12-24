@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from app.api.routes import (
+    admin,
     appointments,
     auth,
     billing,
@@ -14,6 +15,7 @@ from app.api.routes import (
     hospital,
     inventory,
     knowledge,
+    laboratory,
     navigation,
     patients,
     pharmacy,
@@ -81,4 +83,6 @@ app.include_router(prescriptions.router, prefix="/api/v1")
 app.include_router(pharmacy.router, prefix="/api/v1")
 app.include_router(inventory.router, prefix="/api/v1")
 app.include_router(billing.router, prefix="/api/v1")
+app.include_router(laboratory.router, prefix="/api/v1")
+app.include_router(admin.router, prefix="/api/v1")
 app.include_router(voice.router, prefix="/api/v1")

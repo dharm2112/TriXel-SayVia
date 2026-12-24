@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -1126,6 +1127,18 @@ def process_gateway_webhook(
         )
         if existing_evt is not None:
             return {"status": "duplicate_ignored", "refund_id": str(ref.refund_id)}
+        pay_ref = db.scalar(select(Payment).where(Payment.hospital_id == ref.hospital_id, Payment.payment_id == ref.payment_id).with_for_update())
+        inv_ref = db.scalar(select(Invoice).where(Invoice.hospital_id == ref.hospital_id, Invoice.invoice_id == ref.invoice_id).with_for_update())
+        if parsed.hospital_id and str(ref.hospital_id) != parsed.hospital_id:
+            raise HTTPException(status_code=403, detail={"code": "HOSPITAL_MISMATCH", "message": "Webhook hospital mismatch."})
+        if parsed.provider_payment_id and pay_ref and pay_ref.provider_payment_id and parsed.provider_payment_id != pay_ref.provider_payment_id:
+            raise HTTPException(status_code=422, detail={"code": "WEBHOOK_PAYMENT_MISMATCH", "message": "Webhook payment mismatch for refund."})
+        if parsed.amount_paise is not None:
+            expected_ref_paise = int((Decimal(ref.amount) * Decimal("100")).quantize(Decimal("1")))
+            if parsed.amount_paise != expected_ref_paise:
+                raise HTTPException(status_code=422, detail={"code": "WEBHOOK_AMOUNT_MISMATCH", "message": "Webhook refund amount mismatch."})
+        if parsed.currency and inv_ref and parsed.currency.upper() != inv_ref.currency.upper():
+            raise HTTPException(status_code=422, detail={"code": "WEBHOOK_CURRENCY_MISMATCH", "message": "Webhook refund currency mismatch."})
         db.add(
             PaymentWebhookEvent(
                 hospital_id=ref.hospital_id,
@@ -1136,7 +1149,45 @@ def process_gateway_webhook(
             )
         )
         if parsed.status == "refund_processed":
-            confirm_refund(db, hospital_id=ref.hospital_id, refund_id=ref.refund_id, actor_user_id=None, _already_locked=True)
+            if ref.status in {"failed", "rejected", "cancelled"}:
+                from app.services.billing_pricing import get_hospital_business_date
+                recon = FinancialReconciliation(
+                    hospital_id=ref.hospital_id,
+                    reconciliation_date=get_hospital_business_date(db, ref.hospital_id),
+                    status="discrepancy",
+                    total_invoiced=Decimal("0.00"),
+                    total_collected=Decimal("0.00"),
+                    total_refunded=Decimal("0.00"),
+                    total_outstanding=Decimal("0.00"),
+                    discrepancies_json=[{"type": "late_refund_webhook_after_failure", "refund_id": str(ref.refund_id)}],
+                    run_by_user_id=None,
+                )
+                db.add(recon)
+                db.flush()
+                db.add(
+                    ReconciliationException(
+                        hospital_id=ref.hospital_id,
+                        reconciliation_id=recon.reconciliation_id,
+                        exception_type="late_refund_webhook_after_failure",
+                        severity="high",
+                        reference_type="refund",
+                        reference_id=ref.refund_id,
+                        expected_value=ref.status,
+                        actual_value="refund_processed",
+                        description=f"Provider confirmed refund {ref.refund_reference} after local status '{ref.status}'.",
+                    )
+                )
+                db.commit()
+                return {"status": "exception_recorded", "refund_id": str(ref.refund_id)}
+            confirm_refund(
+                db,
+                hospital_id=ref.hospital_id,
+                refund_id=ref.refund_id,
+                actor_user_id=None,
+                provider_confirmed=True,
+                provider_refund_id=parsed.provider_refund_id,
+                _already_locked=True,
+            )
         elif parsed.status == "refund_failed":
             fail_refund(db, hospital_id=ref.hospital_id, refund_id=ref.refund_id, reason="Provider refund failed via webhook", _already_locked=True)
         else:
@@ -1251,7 +1302,7 @@ def reconcile_pending_payments(db: Session, *, settings: Settings, hospital_id: 
     """Durable reconciliation of pending gateway payments and pending_provider refunds."""
     provider = build_payment_provider(settings)
     if not provider.is_configured():
-        return {"checked": 0, "confirmed": 0, "expired": 0}
+        return {"checked": 0, "confirmed": 0, "expired": 0, "refunds_checked": 0, "refunds_confirmed": 0, "refunds_failed": 0, "refund_errors": 0}
     now = datetime.now(timezone.utc)
     stmt = select(Payment).where(Payment.status.in_(["pending", "authorized"]), Payment.provider_name == provider.name)
     if hospital_id is not None:
@@ -1267,7 +1318,10 @@ def reconcile_pending_payments(db: Session, *, settings: Settings, hospital_id: 
         if inv is None:
             continue
         if provider.name == "razorpay" and pay.provider_order_id:
-            attempts = provider.fetch_order_payments(provider_order_id=pay.provider_order_id)
+            try:
+                attempts = provider.fetch_order_payments(provider_order_id=pay.provider_order_id)
+            except (httpx.TimeoutException, httpx.RequestError, HTTPException):
+                attempts = []
             cap = next((a for a in attempts if a.status == "captured"), None)
             if cap is not None:
                 _converge_gateway_payment_status(db, pay=pay, inv=inv, target_status="captured", provider_payment_id=cap.provider_payment_id)
@@ -1277,7 +1331,96 @@ def reconcile_pending_payments(db: Session, *, settings: Settings, hospital_id: 
             pay.status = "expired"
             expired += 1
     db.commit()
-    return {"checked": len(pending_pays), "confirmed": confirmed, "expired": expired}
+
+    ref_stmt = select(Refund).where(Refund.status == "pending_provider", Refund.provider_refund_id.is_not(None))
+    if hospital_id is not None:
+        ref_stmt = ref_stmt.where(Refund.hospital_id == hospital_id)
+    pending_refs = db.scalars(ref_stmt.limit(50)).all()
+    refunds_confirmed = 0
+    refunds_failed = 0
+    refund_errors = 0
+    stale_cutoff = now - timedelta(minutes=max(int(getattr(settings, "payment_order_ttl_minutes", 30) or 30), 60))
+    for r in pending_refs:
+        ref = db.scalar(select(Refund).where(Refund.refund_id == r.refund_id).with_for_update())
+        if ref is None or ref.status != "pending_provider" or not ref.provider_refund_id:
+            continue
+        pay = db.scalar(select(Payment).where(Payment.hospital_id == ref.hospital_id, Payment.payment_id == ref.payment_id).with_for_update())
+        inv = db.scalar(select(Invoice).where(Invoice.hospital_id == ref.hospital_id, Invoice.invoice_id == ref.invoice_id).with_for_update())
+        if pay is None or inv is None:
+            continue
+        try:
+            gres = provider.fetch_refund(provider_refund_id=ref.provider_refund_id)
+        except (httpx.TimeoutException, httpx.RequestError, HTTPException) as exc:
+            refund_errors += 1
+            if ref.processed_at and ref.processed_at <= stale_cutoff:
+                existing_exc = db.scalar(
+                    select(ReconciliationException).where(
+                        ReconciliationException.hospital_id == ref.hospital_id,
+                        ReconciliationException.reference_type == "refund",
+                        ReconciliationException.reference_id == ref.refund_id,
+                        ReconciliationException.status == "open",
+                    )
+                )
+                if existing_exc is None:
+                    from app.services.billing_pricing import get_hospital_business_date
+                    recon = FinancialReconciliation(
+                        hospital_id=ref.hospital_id,
+                        reconciliation_date=get_hospital_business_date(db, ref.hospital_id, now),
+                        status="discrepancy",
+                        total_invoiced=Decimal("0.00"),
+                        total_collected=Decimal("0.00"),
+                        total_refunded=Decimal("0.00"),
+                        total_outstanding=Decimal("0.00"),
+                        discrepancies_json=[{"type": "refund_recovery_stale", "refund_id": str(ref.refund_id)}],
+                        run_by_user_id=None,
+                    )
+                    db.add(recon)
+                    db.flush()
+                    db.add(
+                        ReconciliationException(
+                            hospital_id=ref.hospital_id,
+                            reconciliation_id=recon.reconciliation_id,
+                            exception_type="refund_recovery_stale",
+                            severity="high",
+                            reference_type="refund",
+                            reference_id=ref.refund_id,
+                            expected_value="confirmed_or_failed",
+                            actual_value="pending_provider",
+                            description=f"Refund {ref.refund_reference} recovery failed: {str(exc)[:180]}",
+                        )
+                    )
+                    db.commit()
+            continue
+        expected_paise = int((Decimal(ref.amount) * Decimal("100")).quantize(Decimal("1")))
+        if gres.status == "confirmed":
+            if gres.amount_paise and gres.amount_paise != expected_paise:
+                refund_errors += 1
+                continue
+            if gres.provider_payment_id and pay.provider_payment_id and gres.provider_payment_id != pay.provider_payment_id:
+                refund_errors += 1
+                continue
+            confirm_refund(
+                db,
+                hospital_id=ref.hospital_id,
+                refund_id=ref.refund_id,
+                actor_user_id=None,
+                provider_confirmed=True,
+                provider_refund_id=gres.provider_refund_id,
+                _already_locked=True,
+            )
+            refunds_confirmed += 1
+        elif gres.status == "failed":
+            fail_refund(db, hospital_id=ref.hospital_id, refund_id=ref.refund_id, reason="Provider refund failed during background recovery", _already_locked=True)
+            refunds_failed += 1
+    return {
+        "checked": len(pending_pays),
+        "confirmed": confirmed,
+        "expired": expired,
+        "refunds_checked": len(pending_refs),
+        "refunds_confirmed": refunds_confirmed,
+        "refunds_failed": refunds_failed,
+        "refund_errors": refund_errors,
+    }
 
 
 def collect_patient_advance(
@@ -1512,7 +1655,16 @@ def review_refund(
         ref.provider_refund_id = gres.provider_refund_id
         ref.processed_at = now
         if gres.status == "confirmed":
-            return confirm_refund(db, hospital_id=hospital_id, refund_id=ref.refund_id, actor_user_id=actor_user_id, _already_locked=True)
+            ref.status = "pending_provider"
+            return confirm_refund(
+                db,
+                hospital_id=hospital_id,
+                refund_id=ref.refund_id,
+                actor_user_id=actor_user_id,
+                provider_confirmed=True,
+                provider_refund_id=gres.provider_refund_id,
+                _already_locked=True,
+            )
         if gres.status == "failed":
             return fail_refund(db, hospital_id=hospital_id, refund_id=ref.refund_id, reason="Provider refund rejected", _already_locked=True)
         ref.status = "pending_provider"
@@ -1534,6 +1686,8 @@ def confirm_refund(
     refund_id: UUID,
     actor_user_id: UUID | None,
     shift_id: UUID | None = None,
+    provider_confirmed: bool = False,
+    provider_refund_id: str | None = None,
     _already_locked: bool = False,
 ) -> Refund:
     ref = db.scalar(select(Refund).where(Refund.hospital_id == hospital_id, Refund.refund_id == refund_id).with_for_update())
@@ -1547,6 +1701,24 @@ def confirm_refund(
     pay = db.scalar(select(Payment).where(Payment.hospital_id == hospital_id, Payment.payment_id == ref.payment_id).with_for_update())
     inv = db.scalar(select(Invoice).where(Invoice.hospital_id == hospital_id, Invoice.invoice_id == ref.invoice_id).with_for_update())
     assert pay is not None and inv is not None
+
+    is_digital_gateway = ref.refund_method in {"upi", "card", "payment_link"} and bool(pay.provider_payment_id)
+    if is_digital_gateway:
+        if not provider_confirmed:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "DIGITAL_REFUND_REQUIRES_PROVIDER_CONFIRMATION",
+                    "message": "Digital gateway refunds require authoritative provider confirmation (webhook or recovery).",
+                },
+            )
+        if ref.status != "pending_provider":
+            raise HTTPException(status_code=409, detail={"code": "REFUND_NOT_CONFIRMABLE", "message": f"Digital refund in '{ref.status}' is not awaiting provider confirmation."})
+        if provider_refund_id and ref.provider_refund_id and provider_refund_id != ref.provider_refund_id:
+            raise HTTPException(status_code=409, detail={"code": "PROVIDER_REFUND_MISMATCH", "message": "Provider refund ID does not match refund record."})
+    else:
+        if ref.status != "approved":
+            raise HTTPException(status_code=409, detail={"code": "REFUND_NOT_CONFIRMABLE", "message": f"Manual refund in '{ref.status}' must be in 'approved' state."})
     amt = Decimal(ref.amount)
     rem_refundable = round_money(Decimal(pay.amount) - Decimal(pay.refunded_amount))
     if amt > rem_refundable:
