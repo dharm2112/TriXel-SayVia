@@ -791,29 +791,9 @@ def get_pharmacy_inventory_analytics(db: Session, *, hospital_id: UUID) -> dict[
         db.scalar(select(func.count(PharmacyClarification.clarification_id)).where(PharmacyClarification.hospital_id == hospital_id, PharmacyClarification.status == "open")) or 0
     )
 
-    products = db.scalars(select(InventoryProduct).where(InventoryProduct.hospital_id == hospital_id, InventoryProduct.is_active.is_(True))).all()
-    low_stock = 0
-    out_of_stock = 0
-    for prod in products:
-        qty = Decimal(
-            db.scalar(select(func.coalesce(func.sum(InventoryBalance.quantity_on_hand), 0)).where(InventoryBalance.product_id == prod.product_id)) or 0
-        )
-        if qty <= 0:
-            out_of_stock += 1
-        elif prod.reorder_threshold and qty <= prod.reorder_threshold:
-            low_stock += 1
+    from app.services.inventory import summarize_hospital_inventory_metrics
 
-    cutoff_30d = date.today() + timedelta(days=30)
-    expiring_batches = int(
-        db.scalar(
-            select(func.count(InventoryBatch.batch_id)).where(
-                InventoryBatch.hospital_id == hospital_id,
-                InventoryBatch.expiry_date <= cutoff_30d,
-                InventoryBatch.status == "active",
-            )
-        )
-        or 0
-    )
+    inv_metrics = summarize_hospital_inventory_metrics(db, hospital_id=hospital_id)
     recalled_batches = int(
         db.scalar(select(func.count(InventoryRecall.recall_id)).where(InventoryRecall.hospital_id == hospital_id, InventoryRecall.status == "active")) or 0
     )
@@ -834,10 +814,7 @@ def get_pharmacy_inventory_analytics(db: Session, *, hospital_id: UUID) -> dict[
             "open_clarifications": open_clarifications,
         },
         "inventory": {
-            "active_products": len(products),
-            "low_stock_products": low_stock,
-            "out_of_stock_products": out_of_stock,
-            "expiring_batches_30d": expiring_batches,
+            **inv_metrics,
             "recalled_batches": recalled_batches,
             "active_reservations": active_reservations,
             "pending_purchase_orders": pending_pos,

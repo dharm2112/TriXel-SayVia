@@ -10,6 +10,32 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: voicecare_test
+          POSTGRES_USER: sayvia_ci
+          POSTGRES_PASSWORD: sayvia_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://sayvia_ci:sayvia_ci_password@127.0.0.1:5432/voicecare_test
+      DATABASE_URL_UNPOOLED: postgresql+psycopg://sayvia_ci:sayvia_ci_password@127.0.0.1:5432/voicecare_test
+      POSTGRES_TEST_DATABASE_URL: postgresql+psycopg://sayvia_ci:sayvia_ci_password@127.0.0.1:5432/voicecare_test
+      APP_ENV: test
+      PAYMENT_PROVIDER: fake_local
+      PAYMENT_MODE: test
+      LLM_PROVIDER: deterministic
+      LLM_FALLBACK_PROVIDER: none
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,12 +51,21 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: uv sync --locked --extra dev
-      - name: Test backend
+      - name: Run Alembic migrations
         working-directory: backend
-        run: uv run --locked pytest
+        run: uv run --locked alembic upgrade head
+      - name: Test backend (PostgreSQL 17)
+        working-directory: backend
+        run: uv run --locked pytest tests --ignore=tests/test_audio_preprocessing.py --tb=short
+      - name: Test audio preprocessing (isolated)
+        working-directory: backend
+        run: uv run --locked pytest tests/test_audio_preprocessing.py --tb=short
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+      - name: TypeScript check
+        working-directory: frontend
+        run: npx tsc --noEmit
       - name: Test frontend
         working-directory: frontend
         run: npm test

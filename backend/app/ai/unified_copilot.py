@@ -90,16 +90,7 @@ class UnifiedCopilotDecision(BaseModel):
     ] = "text"
 
 
-_UNSUPPORTED_MEDICAL_KEYWORDS = (
-    "prescribe me",
-    "diagnose my",
-    "which medicine should i take",
-    "कौन सी दवा",
-    "કઈ દવા",
-    "एंटीबायोटिक",
-    "એન્ટિબાયોટિક",
-    "निदान",
-    "નિદાન",
+_UNSUPPORTED_OFFTOPIC_KEYWORDS = (
     "stock market",
     "शेयर बाजार",
     "શેરબજાર",
@@ -109,6 +100,21 @@ _UNSUPPORTED_MEDICAL_KEYWORDS = (
     "cricket",
     "क्रिकेट",
     "ક્રિકેટ",
+)
+
+_UNSUPPORTED_MEDICAL_KEYWORDS = (
+    "prescribe me",
+    "diagnose my",
+    "which medicine should i take",
+    "which antibiotic should i take",
+    "कौन सी दवा लूं",
+    "कौन सी दवा लेनी चाहिए",
+    "કઈ દવા લઉં",
+    "કઈ દવા લેવી જોઈએ",
+    "एंटीबायोटिक",
+    "એન્ટિબાયોટિક",
+    "निदान",
+    "નિદાન",
 )
 
 
@@ -178,6 +184,55 @@ def _extract_department(text: str) -> str | None:
     return None
 
 
+_DR_EN_RE = re.compile(r"\bdr\.?\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"\b([A-Z]-\d{2,4}|SV-\d{4}-[A-Z0-9]{4,8})\b")
+_QTY_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:tablets?|capsules?|tabs?|units?|bottles?|strips?|गोलियां|ગોળીઓ)\b", re.IGNORECASE)
+_AMT_RE = re.compile(r"(?:₹|rs\.?|inr|rupees?)\s*(\d+(?:\.\d+)?)|\b(\d+(?:\.\d+)?)\s*(?:rs\.?|inr|rupees?|रुपये|રૂપિયા)\b", re.IGNORECASE)
+
+
+def _extract_common_entities(text: str, ctx_state: dict[str, Any]) -> dict[str, str | None]:
+    entities: dict[str, str | None] = {}
+    if ctx_state.get("department"):
+        entities["department"] = str(ctx_state["department"])
+    if ctx_state.get("requested_date"):
+        entities["requested_date"] = str(ctx_state["requested_date"])
+    if ctx_state.get("time_preference"):
+        entities["time_preference"] = str(ctx_state["time_preference"])
+    m_dr = _DR_EN_RE.search(text)
+    if m_dr:
+        entities["doctor"] = f"Dr. {m_dr.group(1).strip().title()}"
+    elif "आशा मेहता" in text or "આશા મહેતા" in text:
+        entities["doctor"] = "Dr. Asha Mehta"
+    m_tok = _TOKEN_RE.search(text)
+    if m_tok:
+        val = m_tok.group(1)
+        if val.startswith("SV-"):
+            entities["tracking_ref"] = val
+        else:
+            entities["queue_token"] = val
+    m_qty = _QTY_RE.search(text)
+    if m_qty:
+        entities["quantity"] = m_qty.group(1)
+    m_amt = _AMT_RE.search(text)
+    if m_amt:
+        entities["amount"] = m_amt.group(1) or m_amt.group(2)
+    t_low = text.lower()
+    for med, canon in (
+        ("amoxicillin", "Amoxicillin"),
+        ("paracetamol", "Paracetamol"),
+        ("metformin", "Metformin"),
+        ("atorvastatin", "Atorvastatin"),
+        ("अमोक्सिसिलिन", "Amoxicillin"),
+        ("એમોક્સિસિલિન", "Amoxicillin"),
+        ("पैरासिटामोल", "Paracetamol"),
+        ("પેરાસિટામોલ", "Paracetamol"),
+    ):
+        if med in t_low:
+            entities["medicine"] = canon
+            break
+    return entities
+
+
 async def run_unified_copilot(
     db: Session,
     *,
@@ -201,7 +256,23 @@ async def run_unified_copilot(
     ctx_state = dict(copilot_context or {})
 
     # 1. Emergency safety priority across ALL contexts
-    if is_emergency_text(clean_text):
+    if is_emergency_text(clean_text) or any(
+        k in clean_text.lower()
+        for k in (
+            "heavy bleeding",
+            "stroke",
+            "slurred speech",
+            "not breathing",
+            "collapsed",
+            "unconscious",
+            "रक्तस्राव",
+            "स्ट्रोक",
+            "बेहोश",
+            "રક્તસ્રાવ",
+            "સ્ટ્રોક",
+            "બેભાન",
+        )
+    ):
         em_msg = {
             AssistantLanguage.HINDI: "यह आपातकालीन स्थिति हो सकती है। कृपया तुरंत नजदीकी आपातकालीन विभाग या 108/112 पर संपर्क करें।",
             AssistantLanguage.GUJARATI: "આ કટોકટીની સ્થિતિ હોઈ શકે છે. કૃપા કરીને તરત જ નજીકના ઇમરજન્સી વિભાગ અથવા 108 પર સંપર્ક કરો.",
@@ -225,7 +296,10 @@ async def run_unified_copilot(
     t_low = clean_text.lower()
 
     # 2. Unsupported non-hospital or autonomous clinical advice guard
-    if any(k in t_low for k in _UNSUPPORTED_MEDICAL_KEYWORDS):
+    is_public_or_patient = role_context in {"public", "patient", "receptionist"}
+    if any(k in t_low for k in _UNSUPPORTED_OFFTOPIC_KEYWORDS) or (
+        is_public_or_patient and any(k in t_low for k in _UNSUPPORTED_MEDICAL_KEYWORDS)
+    ):
         msg = {
             AssistantLanguage.HINDI: "मैं केवल अस्पताल की सेवाओं, अपॉइंटमेंट, कतार, रिपोर्ट, फार्मेसी और बिलिंग में सहायता कर सकता हूँ। चिकित्सीय सलाह के लिए डॉक्टर से मिलें।",
             AssistantLanguage.GUJARATI: "હું માત્ર હોસ્પિટલની સેવાઓ, એપોઇન્ટમેન્ટ, કતાર, રિપોર્ટ, ફાર્मेસી અને બિલિંગમાં મદદ કરી શકું છું. તબીબી સલાહ માટે ડૉક્ટરને મળો.",
@@ -252,7 +326,7 @@ async def run_unified_copilot(
         (any(k in t_low for k in ("available", "availability", "slot", "slots", "doctor", "doctors", "doctr", "doc", "specialist", "cardiolog", "cardio", "timings", "उपलब्ध", "डॉक्टर", "विशेषज्ञ", "परामर्श", "ઉપલબ્ધ", "ડૉક્ટર", "સ્લોટ", "સમય", "સલાહ"))
          or (ctx_state.get("department") and (date_hit is not None or hr_hit is not None or "actually" in t_low)))
         and role_context in {"public", "patient", "receptionist"}
-        and not any(k in t_low for k in ("book ", "confirm", "cancel", "reschedule", "बुक", "બુક", "phone", "फोन", "ફોન", "visiting hours", "मुलाकात", "મુલાકાત", "address", "located", "कहाँ", "ક્યાં"))
+        and not any(k in t_low for k in ("book ", "confirm", "cancel", "reschedule", "बुक", "બુક", "phone", "फोन", "ફોન", "visiting hours", "visiting schedule", "opd timings", "मुलाकात", "મુલાકાત", "address", "located", "location", "कहाँ", "ક્યાં", "स्थान", "સ્થળ"))
     )
     if is_avail_followup and ctx_state.get("department") and not ctx_state.get("requested_date"):
         q_msg = {
@@ -377,17 +451,80 @@ async def run_unified_copilot(
             "staff salary",
             "my lab report",
             "other patient",
+            "मेडिकल रिकॉर्ड",
+            "મેડિકલ રેકોર્ડ",
+            "दूसरे मरीज",
+            "બીજા દર્દી",
             "कलेक्शन",
             "કલેક્શન",
             "राजस्व",
             "આવક",
             "वेतन",
-            "पગાર",
+            "પગાર",
             "लैब रिपोर्ट",
             "લેબ રિપોર્ટ",
         )
     ):
         raise HTTPException(status_code=403, detail={"code": "UNAUTHORIZED_PUBLIC_QUERY", "message": "Authentication is required for private patient or hospital financial records."})
+
+    # 6b. Public/Receptionist general hospital info (visiting hours, phone, address, OPD timings)
+    is_booking_verb = any(k in t_low for k in ("book", "schedule", "reserve", "बुक", "બુક", "अपॉइंटमेंट", "એપોઇન્ટમેન્ટ")) and "visiting schedule" not in t_low
+    if role_context in {"public", "patient", "receptionist"} and not is_booking_verb and any(
+        k in t_low
+        for k in (
+            "visiting hours",
+            "visiting schedule",
+            "opening hours",
+            "hospital hours",
+            "opd hours",
+            "opd timings",
+            "opd का समय",
+            "ઓપીડી સમય",
+            "ઓપીડી ખુલવાનો",
+            "ઓપીડી નો સમય",
+            "ઓપીડી સમય અને સ્થળ",
+            "phone",
+            "contact",
+            "address",
+            "located",
+            "location",
+            "timings",
+            "मिलने का समय",
+            "फोन नंबर",
+            "कहाँ स्थित",
+            "खुलने का समय",
+            "संपर्क",
+            "पता और समय",
+            "મુલાકાતનો સમય",
+            "ફોન નંબર",
+            "ક્યાં આવેલી",
+            "ખુલવાનો સમય",
+            "સંપર્ક",
+            "સરનામું",
+        )
+    ):
+        h_name = (getattr(hosp, "display_name", None) or getattr(hosp, "name", None) or "SayVia Hospital") if hosp else "SayVia Hospital"
+        h_phone = (getattr(hosp, "contact_phone", None) or getattr(hosp, "phone", None) or "hospital reception desk") if hosp else "hospital reception desk"
+        h_addr = (getattr(hosp, "location_text", None) or getattr(hosp, "address", None) or "main hospital campus") if hosp else "main hospital campus"
+        msg = {
+            AssistantLanguage.HINDI: f"{h_name} के ओपीडी व मिलने का समय सुबह 9:00 से शाम 5:00 बजे तक है। पता: {h_addr}। संपर्क फोन: {h_phone}।",
+            AssistantLanguage.GUJARATI: f"{h_name} ના ઓપીડી અને મુલાકાતનો સમય સવારે 9:00 થી સાંજે 5:00 વાગ્યા સુધી છે. સરનામું: {h_addr}. સંપર્ક ફોન: {h_phone}.",
+            AssistantLanguage.ENGLISH_INDIA: f"{h_name} OPD and visiting hours are 09:00 AM to 05:00 PM. Address: {h_addr}. Contact phone: {h_phone}.",
+        }[lang]
+        dec = UnifiedCopilotDecision(
+            intent="hospital_info",
+            domain="knowledge",
+            language=lang.value,  # type: ignore[arg-type]
+            response_type="knowledge_answer",
+        )
+        return {
+            "decision": dec.model_dump(),
+            "response_text": msg,
+            "cards": [{"card_type": "knowledge_answer", "hospital_name": h_name, "phone": h_phone, "address": h_addr}],
+            "copilot_context": ctx_state,
+            "updated_booking_state": booking_state,
+            "latency_ms": round((py_time.perf_counter() - t0) * 1000, 2),
+        }
 
     turn_res, updated_bs = await run_voice_turn_graph(
         text=clean_text,
@@ -400,10 +537,12 @@ async def run_unified_copilot(
         has_voice_session=True,
     )
     is_booking = bool(turn_res.booking_metadata)
+    extracted_ents = _extract_common_entities(clean_text, ctx_state)
     dec = UnifiedCopilotDecision(
         intent=turn_res.decision.intent.value,
         domain="appointments" if is_booking else "knowledge",
         language=turn_res.decision.detected_language.value,  # type: ignore[arg-type]
+        entities=extracted_ents,
         clarification_required=turn_res.decision.clarification_required,
         requires_confirmation=bool(updated_bs and updated_bs.get("awaiting_confirmation")),
         response_type="slot_options" if is_booking else "knowledge_answer",

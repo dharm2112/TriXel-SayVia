@@ -996,24 +996,10 @@ def sync_administrative_alerts(db: Session, *, hospital_id: UUID) -> list[dict[s
     if failed_notif > 0:
         candidates.append(("notifications", "medium", "failed_notifications", "Failed Notifications", f"{failed_notif} notification(s) failed delivery in outbox."))
 
-    low_stock = int(
-        db.scalar(
-            select(func.count(InventoryProduct.product_id)).where(
-                InventoryProduct.hospital_id == hospital_id,
-                InventoryProduct.is_active.is_(True),
-                InventoryProduct.reorder_threshold > 0,
-                func.coalesce(
-                    select(func.sum(InventoryBalance.quantity_on_hand))
-                    .where(InventoryBalance.product_id == InventoryProduct.product_id)
-                    .correlate(InventoryProduct)
-                    .scalar_subquery(),
-                    0,
-                )
-                <= InventoryProduct.reorder_threshold,
-            )
-        )
-        or 0
-    )
+    from app.services.inventory import summarize_hospital_inventory_metrics
+
+    inv_metrics = summarize_hospital_inventory_metrics(db, hospital_id=hospital_id)
+    low_stock = int(inv_metrics["reorder_alert_products"])
     if low_stock > 0:
         candidates.append(("inventory", "high", "low_stock_products", "Low Stock Products", f"{low_stock} active product(s) at or below reorder threshold."))
 

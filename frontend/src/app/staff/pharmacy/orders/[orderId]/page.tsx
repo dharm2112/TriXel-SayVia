@@ -487,15 +487,39 @@ function PharmacyOrderDetailInner({ orderId }: { orderId: string }) {
                           expected={{
                             medicineName: it.medication_name,
                             strength: `${it.strength ?? ""}${it.strength_unit ?? ""}`.trim() || undefined,
-                            quantity: `${it.remaining_quantity} ${it.quantity_unit}`,
+                            form: it.formulation ?? undefined,
+                            quantity: `${it.remaining_quantity ?? "0"} ${it.quantity_unit ?? ""}`.trim(),
+                            unit: it.quantity_unit ?? undefined,
+                            expectedBarcode: it.inventory?.barcode ?? null,
+                            expectedBatchNumbers: [
+                              ...(it.inventory?.reserved_batches?.map((rb) => rb.batch_number).filter((b): b is string => Boolean(b)) ?? []),
+                              ...(it.inventory?.suggested_batch_number ? [it.inventory.suggested_batch_number] : []),
+                            ],
                           }}
                           selected={{
-                            medicineName: it.medication_name,
-                            strength: `${it.strength ?? ""}${it.strength_unit ?? ""}`.trim() || undefined,
-                            form: it.inventory?.sku ? `SKU ${it.inventory.sku}` : undefined,
+                            sku: it.inventory?.sku,
+                            barcode: it.inventory?.barcode ?? undefined,
+                            scannedBarcode: scannedBarcodes[it.pharmacy_order_item_id] || undefined,
                             quantity: supplyQtys[it.pharmacy_order_item_id] ?? "0",
-                            batchNumber: scannedBatchNumbers[it.pharmacy_order_item_id] || it.inventory?.suggested_batch_number || undefined,
+                            unit: it.quantity_unit ?? undefined,
+                            batchNumber:
+                              scannedBatchNumbers[it.pharmacy_order_item_id] ||
+                              it.inventory?.suggested_batch_number ||
+                              undefined,
+                            expiryDate:
+                              it.inventory?.reserved_batches?.find(
+                                (rb) =>
+                                  rb.batch_number ===
+                                  (scannedBatchNumbers[it.pharmacy_order_item_id] || it.inventory?.suggested_batch_number),
+                              )?.expiry_date ??
+                              it.inventory?.suggested_expiry_date ??
+                              undefined,
                           }}
+                          inventoryEnabled={it.inventory?.inventory_enabled}
+                          inventoryMapped={it.inventory?.mapped}
+                          availableQuantity={it.inventory?.available_quantity ?? null}
+                          overrideReason={overrideReasons[it.pharmacy_order_item_id]}
+                          overrideEligible={workspace.dashboard?.role === "pharmacist"}
                         />
                       </div>
                       <label className="col-span-1 block">

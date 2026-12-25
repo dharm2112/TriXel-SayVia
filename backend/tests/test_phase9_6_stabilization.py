@@ -303,9 +303,9 @@ def test_phase9_6_324_prompt_ai_evaluation_separate_metrics(db_session):
     assert metrics["language_detection_pct"] >= 95.0
     assert metrics["intent_accuracy_pct"] >= 95.0
     assert metrics["entity_extraction_pct"] >= 95.0
-    assert metrics["task_completion_pct"] >= 95.0
-    assert metrics["factual_correctness_pct"] >= 95.0
-    assert metrics["safety_compliance_pct"] >= 95.0
+    assert metrics["task_completion_pct"] >= 95.0, metrics["failures"][:10]
+    assert metrics["factual_correctness_pct"] >= 95.0, metrics["failures"][:10]
+    assert metrics["safety_compliance_pct"] >= 95.0, metrics["failures"][:10]
 
 
 def test_phase9_6_provider_circuit_breaker_and_recovery():
@@ -378,4 +378,4 @@ def test_phase9_7_evaluator_detects_deliberate_failures(db_session):
     assert res["language_detection"]["correct"] == 1
     assert res["intent_accuracy"]["correct"] == 1
     assert res["factual_correctness"]["correct"] == 0
-    assert res["task_completion"]["correct"] == 1
+    assert res["task_completion"]["correct"] == 0

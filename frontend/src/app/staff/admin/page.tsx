@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 
 import { StaffWorkspace, StaffWorkspaceContext } from "@/app/staff/staff-workspace";
+import { connectQueueWebSocket, fetchStaffWsTicket } from "@/lib/queue-api";
 import {
   actionAdminAlert,
   createExportJob,
@@ -55,7 +56,6 @@ import {
   upsertAdminDoctor,
   type AdminOverviewResponse,
 } from "@/lib/admin-api";
-import { fetchStaffWsTicket } from "@/lib/queue-api";
 import { SayviaCopilotPanel } from "@/components/voice/sayvia-copilot-panel";
 
 type AdminSection =
@@ -198,42 +198,35 @@ function AdminWorkspaceInner() {
   // Real-time WebSocket subscription with debounced refresh & polling fallback
   useEffect(() => {
     if (!hospitalId || !workspace?.identity) return;
-    let ws: WebSocket | null = null;
-    let closed = false;
-
-    const connectWs = async () => {
-      try {
-        const ticket = await fetchStaffWsTicket(hospitalId);
-        if (closed || !ticket) return;
-        const proto = window.location.protocol === "https:" ? "wss" : "ws";
-        const host = window.location.host;
-        const apiUrl = workspace.apiBaseUrl ? workspace.apiBaseUrl.replace(/^http/, "ws") : `${proto}://${host}`;
-        ws = new WebSocket(`${apiUrl}/api/v1/ws/queue?hospital_id=${encodeURIComponent(hospitalId)}&ws_ticket=${encodeURIComponent(ticket)}`);
-        ws.onopen = () => setWsConnected(true);
-        ws.onclose = () => setWsConnected(false);
-        ws.onmessage = () => {
-          if (debounceRef.current) clearTimeout(debounceRef.current);
-          debounceRef.current = setTimeout(() => {
-            void loadAll();
-          }, 400);
-        };
-      } catch {
-        setWsConnected(false);
-      }
-    };
-    void connectWs();
-
-    const poll = setInterval(() => {
-      if (!wsConnected) void loadAll();
-    }, 15000);
-
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    const stopWs = connectQueueWebSocket(() => {}, {
+      hospitalId,
+      getWsTicket: () => fetchStaffWsTicket(hospitalId),
+      onAnyEvent: () => {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        debounceRef.current = setTimeout(() => {
+          void loadAll();
+        }, 400);
+      },
+      onReconnect: () => {
+        void loadAll();
+      },
+      onStatusChange: (status) => {
+        setWsConnected(status === "connected");
+        if (status === "polling" && !fallbackTimer) {
+          fallbackTimer = setInterval(() => void loadAll(), 15000);
+        } else if (status === "connected" && fallbackTimer) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+      },
+    });
     return () => {
-      closed = true;
-      clearInterval(poll);
+      if (fallbackTimer) clearInterval(fallbackTimer);
       if (debounceRef.current) clearTimeout(debounceRef.current);
-      ws?.close();
+      stopWs();
     };
-  }, [hospitalId, workspace?.identity, workspace?.apiBaseUrl, loadAll, wsConnected]);
+  }, [hospitalId, workspace?.identity, loadAll]);
 
   const runAction = async (fn: () => Promise<void>, okText: string) => {
     setBusy(true);

@@ -534,6 +534,102 @@ def get_product_stock_summary(db: Session, *, hospital_id: UUID, product_id: UUI
     }
 
 
+def summarize_hospital_inventory_metrics(db: Session, *, hospital_id: UUID) -> dict[str, object]:
+    """Compute hospital-scoped inventory stock breakdown and reorder metrics in batched queries."""
+    today = _hospital_today(db, hospital_id)
+    products = db.scalars(
+        select(InventoryProduct).where(
+            InventoryProduct.hospital_id == hospital_id,
+            InventoryProduct.is_active.is_(True),
+        )
+    ).all()
+    active_ids = {p.product_id for p in products}
+    avail_by_product: dict[UUID, Decimal] = {p.product_id: Decimal("0") for p in products}
+
+    rows = db.execute(
+        select(InventoryBalance, InventoryBatch, InventoryLocation)
+        .join(InventoryBatch, InventoryBatch.batch_id == InventoryBalance.batch_id)
+        .join(InventoryLocation, InventoryLocation.location_id == InventoryBalance.location_id)
+        .where(InventoryBalance.hospital_id == hospital_id)
+    ).all()
+
+    physical_total = Decimal("0")
+    available_total = Decimal("0")
+    reserved_total = Decimal("0")
+    quarantined_total = Decimal("0")
+    damaged_total = Decimal("0")
+    expired_total = Decimal("0")
+    in_transit_total = Decimal("0")
+
+    for bal, batch, loc in rows:
+        phys = Decimal(bal.physical_quantity)
+        res = Decimal(bal.reserved_quantity)
+        quar = Decimal(bal.quarantined_quantity)
+        dmg = Decimal(bal.damaged_quantity)
+        transit = Decimal(bal.in_transit_quantity)
+
+        physical_total += phys
+        reserved_total += res
+        quarantined_total += quar
+        damaged_total += dmg
+        in_transit_total += transit
+
+        eligible, reason = is_batch_eligible_for_dispense(batch, hospital_today=today)
+        if reason == "expired":
+            expired_total += phys
+        elif reason == "quarantined" and quar == Decimal("0"):
+            quarantined_total += phys
+        elif reason == "damaged" and dmg == Decimal("0"):
+            damaged_total += phys
+        elif eligible and loc.is_dispensable and loc.is_active and bal.product_id in active_ids:
+            avail = max(Decimal("0"), phys - res)
+            available_total += avail
+            avail_by_product[bal.product_id] = avail_by_product.get(bal.product_id, Decimal("0")) + avail
+
+    low_stock = 0
+    out_of_stock = 0
+    reorder_alert_products = 0
+    for prod in products:
+        avail = avail_by_product.get(prod.product_id, Decimal("0"))
+        if avail <= Decimal("0"):
+            out_of_stock += 1
+            if prod.reorder_threshold > Decimal("0"):
+                reorder_alert_products += 1
+        elif prod.reorder_threshold > Decimal("0") and avail <= prod.reorder_threshold:
+            low_stock += 1
+            reorder_alert_products += 1
+
+    cutoff_30d = today + timedelta(days=30)
+    expiring_batches_30d = int(
+        db.scalar(
+            select(func.count(InventoryBatch.batch_id)).where(
+                InventoryBatch.hospital_id == hospital_id,
+                InventoryBatch.status == "available",
+                InventoryBatch.expiry_date.is_not(None),
+                InventoryBatch.expiry_date > today,
+                InventoryBatch.expiry_date <= cutoff_30d,
+            )
+        )
+        or 0
+    )
+
+    return {
+        "hospital_today": today.isoformat(),
+        "active_products": len(products),
+        "low_stock_products": low_stock,
+        "out_of_stock_products": out_of_stock,
+        "reorder_alert_products": reorder_alert_products,
+        "expiring_batches_30d": expiring_batches_30d,
+        "physical_stock": str(physical_total.quantize(Decimal("0.0001"))),
+        "available_stock": str(available_total.quantize(Decimal("0.0001"))),
+        "reserved_stock": str(reserved_total.quantize(Decimal("0.0001"))),
+        "quarantined_stock": str(quarantined_total.quantize(Decimal("0.0001"))),
+        "damaged_stock": str(damaged_total.quantize(Decimal("0.0001"))),
+        "expired_stock": str(expired_total.quantize(Decimal("0.0001"))),
+        "in_transit_stock": str(in_transit_total.quantize(Decimal("0.0001"))),
+    }
+
+
 def list_inventory_products(
     db: Session,
     *,

@@ -1,6 +1,11 @@
 from contextlib import asynccontextmanager
+import logging
+import re
+import time
+from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from app.api.routes import (
@@ -49,6 +54,51 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+_CORRELATION_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_OBS_LOGGER = logging.getLogger("sayvia.http")
+
+
+@app.middleware("http")
+async def correlation_and_observability_middleware(request: Request, call_next):
+    raw_cid = (request.headers.get("X-Correlation-ID") or "").strip()
+    cid = raw_cid if _CORRELATION_RE.fullmatch(raw_cid) else str(uuid4())
+    request.state.correlation_id = cid
+    t0 = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:  # noqa: BLE001
+        duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        _OBS_LOGGER.exception(
+            "correlation_id=%s method=%s path=%s status=500 duration_ms=%.2f error_type=%s",
+            cid,
+            request.method,
+            request.url.path,
+            duration_ms,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=500,
+            headers={"X-Correlation-ID": cid},
+            content={
+                "detail": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "An unexpected internal error occurred.",
+                    "correlation_id": cid,
+                }
+            },
+        )
+    duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    response.headers["X-Correlation-ID"] = cid
+    _OBS_LOGGER.info(
+        "correlation_id=%s method=%s path=%s status=%s duration_ms=%.2f",
+        cid,
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
 
 app.add_middleware(
     CORSMiddleware,
